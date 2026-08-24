@@ -44,14 +44,31 @@ export class ChatController {
     private readonly messages: MessagesService,
   ) {}
 
+  /** How many faces the list shows before the rest become a count. */
+  private static readonly FACEPILE = 5;
+
   @Get()
   async list(@CurrentIdentity() identity: Identity) {
     const rooms = await this.rooms.list(identity.userId);
-    const unread = await this.messages.unreadCounts(
-      rooms.map((r) => r.id),
-      identity.userId,
-    );
-    return rooms.map((room) => ({ ...room, unread: unread[room.id] ?? 0 }));
+    const [unread, rosters] = await Promise.all([
+      this.messages.unreadCounts(
+        rooms.map((r) => r.id),
+        identity.userId,
+      ),
+      this.rooms.rosters(rooms),
+    ]);
+
+    return rooms.map((room) => {
+      const members = rosters.get(room.id) ?? [];
+      return {
+        ...room,
+        unread: unread[room.id] ?? 0,
+        memberCount: members.length,
+        // Only the handful the facepile can draw; memberCount carries the rest,
+        // so a hundred-member room does not ship a hundred names per row.
+        members: members.slice(0, ChatController.FACEPILE),
+      };
+    });
   }
 
   @Post()

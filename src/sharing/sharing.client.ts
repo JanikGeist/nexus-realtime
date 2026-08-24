@@ -1,4 +1,4 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { HttpException, Injectable, Logger } from "@nestjs/common";
 import * as jwt from "jsonwebtoken";
 
 const SHARING_URL = process.env["SHARING_URL"] ?? "http://nexus-sharing:3000";
@@ -159,12 +159,39 @@ export class SharingClient {
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
 
-    if (!res.ok) {
-      const text = await res.text().catch(() => "");
-      throw new Error(
-        `nexus-sharing responded ${res.status}: ${text.slice(0, 200)}`,
+    if (!res.ok) await this.fail(res);
+  }
+
+  /**
+   * Turns nexus-sharing's answer into this service's.
+   *
+   * A 4xx here is about the request the caller made - an unknown username, a
+   * resource type that is not shareable - so it is passed through with its
+   * status and message. Reporting "internal server error" for a typo'd name
+   * would blame the server for the user's typo, and leave the UI nothing
+   * useful to show.
+   */
+  private async fail(res: Response): Promise<never> {
+    const text = await res.text().catch(() => "");
+    if (res.status >= 400 && res.status < 500) {
+      const message = (() => {
+        try {
+          return (JSON.parse(text) as { message?: string | string[] }).message;
+        } catch {
+          return undefined;
+        }
+      })();
+      throw new HttpException(
+        {
+          message: message ?? "Request rejected by nexus-sharing",
+          statusCode: res.status,
+        },
+        res.status,
       );
     }
+    throw new Error(
+      `nexus-sharing responded ${res.status}: ${text.slice(0, 200)}`,
+    );
   }
 
   private async get<T>(path: string): Promise<T> {
@@ -175,12 +202,7 @@ export class SharingClient {
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
 
-    if (!res.ok) {
-      const text = await res.text().catch(() => "");
-      throw new Error(
-        `nexus-sharing responded ${res.status}: ${text.slice(0, 200)}`,
-      );
-    }
+    if (!res.ok) await this.fail(res);
 
     return (await res.json()) as T;
   }

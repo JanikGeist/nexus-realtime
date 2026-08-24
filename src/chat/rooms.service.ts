@@ -15,6 +15,14 @@ import { RoomMembershipService } from "./room-membership.service";
 import { roomTopic } from "./room-topic";
 import type { CreateRoomDto } from "./dto/create-room.dto";
 
+/** One person on a room, as the API renders them. */
+export interface RoomMemberView {
+  userId: string;
+  username: string | null;
+  write: boolean;
+  admin: boolean;
+}
+
 /**
  * The two user ids, sorted and hashed.
  *
@@ -214,6 +222,95 @@ export class RoomsService {
     }
 
     return members;
+  }
+
+  /**
+   * Rosters for many rooms at once, for the room list's member facepile.
+   *
+   * Deliberately not members() in a loop: that re-checks access per room, which
+   * the caller has already established by the fact these rooms came out of
+   * list(). DMs collapse into one query and one name lookup; shared rooms need
+   * a call each, since nexus-sharing has no batch form, so they go in parallel.
+   *
+   * A roster that fails to load degrades to empty rather than taking the whole
+   * list down with it - a missing facepile is a worse room list, not a broken
+   * page.
+   */
+  async rosters(rooms: Room[]): Promise<Map<string, RoomMemberView[]>> {
+    const out = new Map<string, RoomMemberView[]>();
+    const dms = rooms.filter((r) => r.kind === "DM");
+    const shared = rooms.filter((r) => r.kind !== "DM");
+
+    if (dms.length > 0) {
+      const rows = await this.prisma.roomMember.findMany({
+        where: { roomId: { in: dms.map((r) => r.id) } },
+        select: { roomId: true, userId: true },
+      });
+      const names = await this.users.findUsernames(rows.map((r) => r.userId));
+      for (const dm of dms) out.set(dm.id, []);
+      for (const row of rows) {
+        out.get(row.roomId)?.push({
+          userId: row.userId,
+          username: names.get(row.userId) ?? null,
+          write: true,
+          admin: false,
+        });
+      }
+    }
+
+    await Promise.all(
+      shared.map(async (room) => {
+        try {
+          const source = this.rosterSource(room);
+          const shares = await this.sharing.members(source.type, source.id);
+          const members: RoomMemberView[] = shares.map((s) => ({
+            userId: s.granteeUserId,
+            username: s.granteeUsername,
+            write: s.permWrite,
+            admin: s.permGrant,
+          }));
+          // The creator holds no share, so they are absent from the grantee
+          // list and would be missing from their own room's facepile.
+          if (!members.some((m) => m.userId === room.createdBy)) {
+            members.unshift({
+              userId: room.createdBy,
+              username: null,
+              write: true,
+              admin: true,
+            });
+          }
+          out.set(room.id, members);
+        } catch {
+          out.set(room.id, []);
+        }
+      }),
+    );
+
+    // Creators were added without a name; resolve whatever is still missing in
+    // one pass, from a cache that usually already holds them.
+    const unnamed = [...out.values()]
+      .flat()
+      .filter((m) => m.username === null)
+      .map((m) => m.userId);
+    if (unnamed.length > 0) {
+      const names = await this.users.findUsernames(unnamed);
+      for (const members of out.values()) {
+        for (const member of members) {
+          if (member.username === null) {
+            member.username = names.get(member.userId) ?? null;
+          }
+        }
+      }
+    }
+
+    return out;
+  }
+
+  /** Which resource a room's roster is read from. */
+  private rosterSource(room: Room): { type: string; id: string } {
+    return room.kind === "LINKED" && room.sourceType && room.sourceId
+      ? { type: room.sourceType, id: room.sourceId }
+      : { type: "room", id: room.id };
   }
 
   /**

@@ -1,4 +1,8 @@
-import { BadRequestException, ForbiddenException } from "@nestjs/common";
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+} from "@nestjs/common";
 import type { Room } from "@prisma/client";
 import { mockDeep, type DeepMockProxy } from "jest-mock-extended";
 import { RoomsService, dmKeyFor } from "../../src/chat/rooms.service";
@@ -258,6 +262,82 @@ describe("RoomsService", () => {
     });
   });
 
+  describe("rosters", () => {
+    it("collapses every DM into one query and one name lookup", async () => {
+      prisma.roomMember.findMany.mockResolvedValue([
+        { roomId: "dm-1", userId: "user-1" },
+        { roomId: "dm-1", userId: "user-2" },
+        { roomId: "dm-2", userId: "user-1" },
+        { roomId: "dm-2", userId: "user-3" },
+      ] as never);
+      users.findUsernames.mockResolvedValue(
+        new Map([
+          ["user-1", "ann"],
+          ["user-2", "bo"],
+          ["user-3", "cy"],
+        ]),
+      );
+
+      const out = await service.rosters([
+        makeRoom({ id: "dm-1", kind: "DM", dmKey: "a" }),
+        makeRoom({ id: "dm-2", kind: "DM", dmKey: "b" }),
+      ]);
+
+      // Two rooms, still one round trip each for rows and names.
+      expect(prisma.roomMember.findMany).toHaveBeenCalledTimes(1);
+      expect(users.findUsernames).toHaveBeenCalledTimes(1);
+      expect(out.get("dm-1")!.map((m) => m.username)).toEqual(["ann", "bo"]);
+      expect(sharing.members).not.toHaveBeenCalled();
+    });
+
+    it("reads a linked room's roster from its source resource", async () => {
+      sharing.members.mockResolvedValue([]);
+      users.findUsernames.mockResolvedValue(new Map());
+
+      await service.rosters([
+        makeRoom({ kind: "LINKED", sourceType: "trip", sourceId: "trip-9" }),
+      ]);
+
+      expect(sharing.members).toHaveBeenCalledWith("trip", "trip-9");
+    });
+
+    it("includes the creator, who holds no share", async () => {
+      sharing.members.mockResolvedValue([
+        {
+          id: "s1",
+          granteeUserId: "user-2",
+          granteeUsername: "bo",
+          permWrite: true,
+          permGrant: false,
+        },
+      ]);
+      users.findUsernames.mockResolvedValue(new Map([["owner-1", "ann"]]));
+
+      const out = await service.rosters([makeRoom({ createdBy: "owner-1" })]);
+
+      expect(out.get("room-1")).toEqual([
+        { userId: "owner-1", username: "ann", write: true, admin: true },
+        { userId: "user-2", username: "bo", write: true, admin: false },
+      ]);
+    });
+
+    it("degrades one unreachable roster to empty rather than failing the list", async () => {
+      sharing.members
+        .mockRejectedValueOnce(new Error("sharing is down"))
+        .mockResolvedValueOnce([]);
+      users.findUsernames.mockResolvedValue(new Map());
+
+      const out = await service.rosters([
+        makeRoom({ id: "room-1" }),
+        makeRoom({ id: "room-2" }),
+      ]);
+
+      // A missing facepile is a worse room list, not a broken page.
+      expect(out.get("room-1")).toEqual([]);
+      expect(out.has("room-2")).toBe(true);
+    });
+  });
+
   describe("addMember", () => {
     beforeEach(() => {
       membership.requireAdmin.mockResolvedValue(
@@ -309,6 +389,17 @@ describe("RoomsService", () => {
         "room:room-1",
         expect.objectContaining({ type: "room.members.changed" }),
       );
+    });
+
+    it("surfaces an unknown username as a 404, not a 500", async () => {
+      sharing.grant.mockRejectedValue(
+        new NotFoundException('User "ghost" not found'),
+      );
+
+      // Blaming the server for the user's typo leaves the UI nothing to show.
+      await expect(
+        service.addMember("room-1", "owner-1", "ghost"),
+      ).rejects.toThrow(NotFoundException);
     });
 
     it("refuses on a linked room", async () => {
