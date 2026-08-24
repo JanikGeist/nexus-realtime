@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import type { Room } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { SharingClient } from "../sharing/sharing.client";
+import { UserClient } from "../user/user.client";
 import { RealtimeService } from "../realtime/realtime.service";
 import { TopicAuthorizer } from "../realtime/topic-authorizer";
 import { RoomMembershipService } from "./room-membership.service";
@@ -32,6 +33,7 @@ export class RoomsService {
     private readonly prisma: PrismaService,
     private readonly membership: RoomMembershipService,
     private readonly sharing: SharingClient,
+    private readonly users: UserClient,
     private readonly realtime: RealtimeService,
     private readonly authorizer: TopicAuthorizer,
   ) {}
@@ -174,11 +176,14 @@ export class RoomsService {
     if (room.kind === "DM") {
       const rows = await this.prisma.roomMember.findMany({
         where: { roomId },
-        select: { userId: true, joinedAt: true },
+        select: { userId: true },
       });
+      // A DM's pair is stored as ids and nothing else, so unlike a shared room
+      // there is no grantee username to read off the roster.
+      const names = await this.users.findUsernames(rows.map((r) => r.userId));
       return rows.map((r) => ({
         userId: r.userId,
-        username: null,
+        username: names.get(r.userId) ?? null,
         write: true,
         admin: false,
       }));
@@ -190,12 +195,25 @@ export class RoomsService {
         : { type: "room", id: room.id };
 
     const shares = await this.sharing.members(source.type, source.id);
-    return shares.map((s) => ({
+    const members = shares.map((s) => ({
       userId: s.granteeUserId,
       username: s.granteeUsername,
       write: s.permWrite,
       admin: s.permGrant,
     }));
+
+    // The creator holds no share of their own, so they are absent from the
+    // grantee list and would otherwise be missing from their own room's roster.
+    if (!members.some((m) => m.userId === room.createdBy)) {
+      members.unshift({
+        userId: room.createdBy,
+        username: (await this.users.findUsername(room.createdBy)) ?? "",
+        write: true,
+        admin: true,
+      });
+    }
+
+    return members;
   }
 
   /**

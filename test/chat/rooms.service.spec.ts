@@ -5,6 +5,7 @@ import { RoomsService, dmKeyFor } from "../../src/chat/rooms.service";
 import { PrismaService } from "../../src/prisma/prisma.service";
 import type { RoomMembershipService } from "../../src/chat/room-membership.service";
 import type { SharingClient } from "../../src/sharing/sharing.client";
+import type { UserClient } from "../../src/user/user.client";
 import type { RealtimeService } from "../../src/realtime/realtime.service";
 import type { TopicAuthorizer } from "../../src/realtime/topic-authorizer";
 
@@ -28,6 +29,7 @@ describe("RoomsService", () => {
   let prisma: DeepMockProxy<PrismaService>;
   let membership: DeepMockProxy<RoomMembershipService>;
   let sharing: DeepMockProxy<SharingClient>;
+  let users: DeepMockProxy<UserClient>;
   let realtime: DeepMockProxy<RealtimeService>;
   let authorizer: DeepMockProxy<TopicAuthorizer>;
 
@@ -35,12 +37,14 @@ describe("RoomsService", () => {
     prisma = mockDeep<PrismaService>();
     membership = mockDeep<RoomMembershipService>();
     sharing = mockDeep<SharingClient>();
+    users = mockDeep<UserClient>();
     realtime = mockDeep<RealtimeService>();
     authorizer = mockDeep<TopicAuthorizer>();
     service = new RoomsService(
       prisma,
       membership as unknown as RoomMembershipService,
       sharing as unknown as SharingClient,
+      users as unknown as UserClient,
       realtime as unknown as RealtimeService,
       authorizer as unknown as TopicAuthorizer,
     );
@@ -181,6 +185,76 @@ describe("RoomsService", () => {
         "room:room-1",
         "user-2",
       );
+    });
+  });
+
+  describe("members", () => {
+    it("adds the creator, who holds no share of their own", async () => {
+      membership.requireAccess.mockResolvedValue({
+        room: makeRoom({ createdBy: "owner-1" }),
+        access: { member: true, write: true, admin: true },
+      });
+      sharing.members.mockResolvedValue([
+        {
+          id: "s1",
+          granteeUserId: "user-2",
+          granteeUsername: "bo",
+          permWrite: true,
+          permGrant: false,
+        },
+      ]);
+      users.findUsername.mockResolvedValue("ann");
+
+      const members = await service.members("room-1", "owner-1");
+
+      expect(members).toEqual([
+        { userId: "owner-1", username: "ann", write: true, admin: true },
+        { userId: "user-2", username: "bo", write: true, admin: false },
+      ]);
+    });
+
+    it("does not double-list a creator who also holds a share", async () => {
+      membership.requireAccess.mockResolvedValue({
+        room: makeRoom({ createdBy: "owner-1" }),
+        access: { member: true, write: true, admin: true },
+      });
+      sharing.members.mockResolvedValue([
+        {
+          id: "s1",
+          granteeUserId: "owner-1",
+          granteeUsername: "ann",
+          permWrite: true,
+          permGrant: true,
+        },
+      ]);
+
+      const members = await service.members("room-1", "owner-1");
+
+      expect(members).toHaveLength(1);
+      expect(users.findUsername).not.toHaveBeenCalled();
+    });
+
+    it("resolves a DM's pair through nexus-user", async () => {
+      membership.requireAccess.mockResolvedValue({
+        room: makeRoom({ kind: "DM", dmKey: "abc" }),
+        access: { member: true, write: true, admin: false },
+      });
+      prisma.roomMember.findMany.mockResolvedValue([
+        { userId: "user-1" },
+        { userId: "user-2" },
+      ] as never);
+      users.findUsernames.mockResolvedValue(
+        new Map([
+          ["user-1", "ann"],
+          ["user-2", "bo"],
+        ]),
+      );
+
+      const members = await service.members("room-1", "user-1");
+
+      // A DM's pair is stored as ids, so there is no grantee username to read.
+      expect(members.map((m) => m.username)).toEqual(["ann", "bo"]);
+      expect(sharing.members).not.toHaveBeenCalled();
     });
   });
 

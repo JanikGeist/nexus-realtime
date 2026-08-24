@@ -3,6 +3,7 @@ import { AuthzModule } from "../authz/authz.module";
 import { RealtimeModule } from "../realtime/realtime.module";
 import { SharingModule } from "../sharing/sharing.module";
 import { NotificationsModule } from "../notifications/notifications.module";
+import { UserModule } from "../user/user.module";
 import { ChatController } from "./chat.controller";
 import { RoomsService } from "./rooms.service";
 import { MessagesService } from "./messages.service";
@@ -16,7 +17,13 @@ import { InternalRoomsController } from "../internal/internal-rooms.controller";
  * RoomTopicResolver — nothing in RealtimeModule knows this module exists.
  */
 @Module({
-  imports: [AuthzModule, RealtimeModule, SharingModule, NotificationsModule],
+  imports: [
+    AuthzModule,
+    RealtimeModule,
+    SharingModule,
+    NotificationsModule,
+    UserModule,
+  ],
   controllers: [ChatController, InternalRoomsController],
   providers: [
     RoomsService,
