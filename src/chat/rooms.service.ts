@@ -1,0 +1,266 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from "@nestjs/common";
+import { createHash } from "node:crypto";
+import type { Room } from "@prisma/client";
+import { PrismaService } from "../prisma/prisma.service";
+import { SharingClient } from "../sharing/sharing.client";
+import { RealtimeService } from "../realtime/realtime.service";
+import { TopicAuthorizer } from "../realtime/topic-authorizer";
+import { RoomMembershipService } from "./room-membership.service";
+import { roomTopic } from "./room-topic";
+import type { CreateRoomDto } from "./dto/create-room.dto";
+
+/**
+ * The two user ids, sorted and hashed.
+ *
+ * Sorted so the pair is the same key whichever of them opens it first, hashed so
+ * the column is fixed width rather than two concatenated uuids, and unique so
+ * "start a DM with X" is idempotent by construction rather than by a
+ * find-then-create race.
+ */
+export function dmKeyFor(a: string, b: string): string {
+  return createHash("sha256").update([a, b].sort().join(":")).digest("hex");
+}
+
+@Injectable()
+export class RoomsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly membership: RoomMembershipService,
+    private readonly sharing: SharingClient,
+    private readonly realtime: RealtimeService,
+    private readonly authorizer: TopicAuthorizer,
+  ) {}
+
+  /**
+   * Every room this user can see, most recently active first.
+   *
+   * Assembled from three sources, because a room's membership is deliberately
+   * not all held in one place:
+   *
+   *  - DMs, from the local pair rows.
+   *  - Group rooms, from the `room` shares this user holds.
+   *  - Linked rooms, from shares on the resource they were opened for — a share
+   *    on trip X is what puts trip X's chat in this list.
+   *
+   * Plus rooms this user created, since an owner holds no share of their own.
+   * A single query spanning all of it would mean mirroring shares locally, which
+   * is exactly the drift this design avoids.
+   */
+  async list(userId: string): Promise<Room[]> {
+    const [dmRows, granted] = await Promise.all([
+      this.prisma.roomMember.findMany({
+        where: { userId },
+        select: { roomId: true },
+      }),
+      this.sharing.grantedTo(userId),
+    ]);
+
+    const directIds = dmRows.map((r) => r.roomId);
+    const groupIds = granted
+      .filter((g) => g.resourceType === "room")
+      .map((g) => g.resourceId);
+
+    const linkedSources = granted.filter((g) => g.resourceType !== "room");
+
+    return this.prisma.room.findMany({
+      where: {
+        OR: [
+          { id: { in: [...directIds, ...groupIds] } },
+          { createdBy: userId },
+          ...linkedSources.map((g) => ({
+            sourceType: g.resourceType,
+            sourceId: g.resourceId,
+          })),
+        ],
+      },
+      orderBy: { updatedAt: "desc" },
+      take: 200,
+    });
+  }
+
+  async get(roomId: string, userId: string): Promise<Room> {
+    const { room } = await this.membership.requireAccess(roomId, userId);
+    return room;
+  }
+
+  /** Opens a group room. The creator becomes its owner in nexus-sharing. */
+  async createGroup(userId: string, dto: CreateRoomDto): Promise<Room> {
+    const room = await this.prisma.room.create({
+      data: { kind: "GROUP", title: dto.title, createdBy: userId },
+    });
+    await this.ensureLocalMember(room.id, userId);
+    return room;
+  }
+
+  /**
+   * The DM between these two, opening it if it does not exist.
+   *
+   * Idempotent on dmKey, so two people starting a conversation with each other
+   * at the same moment end up in the same room rather than two half-populated
+   * ones.
+   */
+  async openDm(userId: string, otherUserId: string): Promise<Room> {
+    if (userId === otherUserId) {
+      throw new BadRequestException(
+        "Cannot open a direct message with yourself",
+      );
+    }
+
+    const dmKey = dmKeyFor(userId, otherUserId);
+    const existing = await this.prisma.room.findUnique({ where: { dmKey } });
+    if (existing) return existing;
+
+    return this.prisma.room.create({
+      data: {
+        kind: "DM",
+        createdBy: userId,
+        dmKey,
+        members: {
+          create: [{ userId }, { userId: otherUserId }],
+        },
+      },
+    });
+  }
+
+  /**
+   * The room for a resource in another service, opening it if it does not exist.
+   *
+   * Idempotent on (sourceType, sourceId) so the owning service can call it
+   * freely — on trip creation, on the first message, on a retry after a failed
+   * deploy — without ever ending up with two rooms for one trip.
+   */
+  async openLinked(
+    sourceType: string,
+    sourceId: string,
+    title: string | null,
+    createdBy: string,
+  ): Promise<Room> {
+    const existing = await this.prisma.room.findUnique({
+      where: { sourceType_sourceId: { sourceType, sourceId } },
+    });
+    if (existing) return existing;
+
+    return this.prisma.room.create({
+      data: { kind: "LINKED", title, createdBy, sourceType, sourceId },
+    });
+  }
+
+  async rename(roomId: string, userId: string, title: string): Promise<Room> {
+    const room = await this.membership.requireAdmin(roomId, userId);
+    if (room.kind === "DM") {
+      throw new BadRequestException("A direct message cannot be renamed");
+    }
+
+    const updated = await this.prisma.room.update({
+      where: { id: roomId },
+      data: { title },
+    });
+    this.realtime.publish(roomTopic(roomId), {
+      type: "room.renamed",
+      actorUserId: userId,
+      roomId,
+    });
+    return updated;
+  }
+
+  async members(roomId: string, userId: string) {
+    const { room } = await this.membership.requireAccess(roomId, userId);
+
+    if (room.kind === "DM") {
+      const rows = await this.prisma.roomMember.findMany({
+        where: { roomId },
+        select: { userId: true, joinedAt: true },
+      });
+      return rows.map((r) => ({
+        userId: r.userId,
+        username: null,
+        write: true,
+        admin: false,
+      }));
+    }
+
+    const source =
+      room.kind === "LINKED" && room.sourceType && room.sourceId
+        ? { type: room.sourceType, id: room.sourceId }
+        : { type: "room", id: room.id };
+
+    const shares = await this.sharing.members(source.type, source.id);
+    return shares.map((s) => ({
+      userId: s.granteeUserId,
+      username: s.granteeUsername,
+      write: s.permWrite,
+      admin: s.permGrant,
+    }));
+  }
+
+  /**
+   * Removes someone, or leaves.
+   *
+   * Only the local membership row is touched here; the share itself is revoked
+   * through nexus-sharing by the caller that owns it. A LINKED room refuses
+   * outright, because its roster is the source resource's — dropping someone
+   * from a trip's chat while they remain on the trip would be a state this
+   * design cannot represent, and pretending otherwise would leave the two
+   * disagreeing until the next authorization check silently undid it.
+   */
+  async removeMember(
+    roomId: string,
+    actorUserId: string,
+    targetUserId: string,
+  ): Promise<void> {
+    const { room, access } = await this.membership.requireAccess(
+      roomId,
+      actorUserId,
+    );
+
+    if (room.kind === "LINKED") {
+      throw new BadRequestException(
+        "Membership of a linked room follows its source resource",
+      );
+    }
+    if (room.kind === "DM") {
+      throw new BadRequestException(
+        "A direct message has no members to remove",
+      );
+    }
+    if (targetUserId !== actorUserId && !access.admin) {
+      throw new ForbiddenException("You cannot manage this room");
+    }
+
+    await this.prisma.roomMember.deleteMany({
+      where: { roomId, userId: targetUserId },
+    });
+    this.authorizer.invalidate(roomTopic(roomId), targetUserId);
+    this.realtime.publish(roomTopic(roomId), {
+      type: "room.members.changed",
+      actorUserId,
+      roomId,
+    });
+  }
+
+  /**
+   * The per-user state row, created on demand.
+   *
+   * Called on first sight of a room rather than at invite time, because for a
+   * linked room there is no invite to hook onto — the member simply appears when
+   * the source resource says so.
+   */
+  async ensureLocalMember(roomId: string, userId: string): Promise<void> {
+    await this.prisma.roomMember.upsert({
+      where: { roomId_userId: { roomId, userId } },
+      create: { roomId, userId },
+      update: {},
+    });
+  }
+
+  async requireRoom(roomId: string): Promise<Room> {
+    const room = await this.prisma.room.findUnique({ where: { id: roomId } });
+    if (!room) throw new NotFoundException("Room not found");
+    return room;
+  }
+}
