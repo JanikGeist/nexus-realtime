@@ -113,6 +113,60 @@ export class SharingClient {
     }
   }
 
+  /**
+   * Grants access on a resource this service owns the authorization rules for.
+   *
+   * `ownerUserId` is passed explicitly because nexus-sharing cannot know who
+   * opened a chat room. Throws rather than failing soft: an invite that
+   * silently does nothing is worse than one that reports it failed.
+   */
+  async grant(input: {
+    resourceType: string;
+    resourceId: string;
+    ownerUserId: string;
+    granteeUsername?: string;
+    granteeUserId?: string;
+    write?: boolean;
+    grant?: boolean;
+  }): Promise<void> {
+    await this.send("POST", "/internal/shares", input);
+  }
+
+  async revoke(
+    resourceType: string,
+    resourceId: string,
+    granteeUserId: string,
+  ): Promise<void> {
+    await this.send("DELETE", "/internal/shares", {
+      resourceType,
+      resourceId,
+      granteeUserId,
+    });
+  }
+
+  private async send(
+    method: "POST" | "DELETE",
+    path: string,
+    body: unknown,
+  ): Promise<void> {
+    const res = await fetch(`${SHARING_URL}${path}`, {
+      method,
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${this.token()}`,
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(
+        `nexus-sharing responded ${res.status}: ${text.slice(0, 200)}`,
+      );
+    }
+  }
+
   private async get<T>(path: string): Promise<T> {
     const res = await fetch(`${SHARING_URL}${path}`, {
       headers: { authorization: `Bearer ${this.token()}` },

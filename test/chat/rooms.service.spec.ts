@@ -1,4 +1,4 @@
-import { BadRequestException } from "@nestjs/common";
+import { BadRequestException, ForbiddenException } from "@nestjs/common";
 import type { Room } from "@prisma/client";
 import { mockDeep, type DeepMockProxy } from "jest-mock-extended";
 import { RoomsService, dmKeyFor } from "../../src/chat/rooms.service";
@@ -255,6 +255,148 @@ describe("RoomsService", () => {
       // A DM's pair is stored as ids, so there is no grantee username to read.
       expect(members.map((m) => m.username)).toEqual(["ann", "bo"]);
       expect(sharing.members).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("addMember", () => {
+    beforeEach(() => {
+      membership.requireAdmin.mockResolvedValue(
+        makeRoom({ createdBy: "owner-1" }),
+      );
+    });
+
+    it("grants the share with the room's creator as owner, not the inviter", async () => {
+      await service.addMember("room-1", "member-1", "newbie");
+
+      // nexus-sharing cannot know who opened a room; left to itself it would
+      // make whoever granted first the owner of record.
+      expect(sharing.grant).toHaveBeenCalledWith(
+        expect.objectContaining({
+          resourceType: "room",
+          resourceId: "room-1",
+          ownerUserId: "owner-1",
+          granteeUsername: "newbie",
+        }),
+      );
+    });
+
+    it("invites without grant rights by default", async () => {
+      await service.addMember("room-1", "owner-1", "newbie");
+
+      expect(sharing.grant).toHaveBeenCalledWith(
+        expect.objectContaining({ grant: false }),
+      );
+    });
+
+    it("can invite someone who may invite others", async () => {
+      await service.addMember("room-1", "owner-1", "newbie", true);
+
+      expect(sharing.grant).toHaveBeenCalledWith(
+        expect.objectContaining({ grant: true }),
+      );
+    });
+
+    it("drops the cached authorization so the invitee can subscribe at once", async () => {
+      await service.addMember("room-1", "owner-1", "newbie");
+
+      expect(authorizer.invalidate).toHaveBeenCalledWith("room:room-1");
+    });
+
+    it("tells the room its roster changed", async () => {
+      await service.addMember("room-1", "owner-1", "newbie");
+
+      expect(realtime.publish).toHaveBeenCalledWith(
+        "room:room-1",
+        expect.objectContaining({ type: "room.members.changed" }),
+      );
+    });
+
+    it("refuses on a linked room", async () => {
+      membership.requireAdmin.mockResolvedValue(
+        makeRoom({ kind: "LINKED", sourceType: "trip", sourceId: "trip-9" }),
+      );
+
+      // Its roster is the trip's; an invite here would have to be an invite to
+      // the trip, which belongs to the service that owns it.
+      await expect(
+        service.addMember("room-1", "owner-1", "newbie"),
+      ).rejects.toThrow(BadRequestException);
+      expect(sharing.grant).not.toHaveBeenCalled();
+    });
+
+    it("refuses on a DM", async () => {
+      membership.requireAdmin.mockResolvedValue(
+        makeRoom({ kind: "DM", dmKey: "abc" }),
+      );
+
+      await expect(
+        service.addMember("room-1", "user-1", "newbie"),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it("refuses someone without admin", async () => {
+      membership.requireAdmin.mockRejectedValue(new ForbiddenException());
+
+      await expect(
+        service.addMember("room-1", "member-2", "newbie"),
+      ).rejects.toThrow(ForbiddenException);
+      expect(sharing.grant).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("setMemberAccess", () => {
+    beforeEach(() => {
+      membership.requireAdmin.mockResolvedValue(
+        makeRoom({ createdBy: "owner-1" }),
+      );
+    });
+
+    it("promotes a member by id, with no username lookup", async () => {
+      await service.setMemberAccess("room-1", "owner-1", "member-2", true);
+
+      expect(sharing.grant).toHaveBeenCalledWith(
+        expect.objectContaining({ granteeUserId: "member-2", grant: true }),
+      );
+    });
+
+    it("refuses to touch the room's owner", async () => {
+      // They hold no share to change, and their rights do not come from one.
+      await expect(
+        service.setMemberAccess("room-1", "owner-1", "owner-1", false),
+      ).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  describe("removeMember revokes the share, not just the local row", () => {
+    beforeEach(() => {
+      membership.requireAccess.mockResolvedValue({
+        room: makeRoom({ createdBy: "owner-1" }),
+        access: { member: true, write: true, admin: true },
+      });
+    });
+
+    it("revokes in nexus-sharing", async () => {
+      await service.removeMember("room-1", "owner-1", "member-2");
+
+      // Deleting only the local row would leave them a member: access()
+      // resolves a group room through nexus-sharing, not through RoomMember.
+      expect(sharing.revoke).toHaveBeenCalledWith("room", "room-1", "member-2");
+    });
+
+    it("does not delete the local row if the revoke fails", async () => {
+      sharing.revoke.mockRejectedValue(new Error("sharing is down"));
+
+      await expect(
+        service.removeMember("room-1", "owner-1", "member-2"),
+      ).rejects.toThrow();
+      // Better to fail loudly than to leave the two disagreeing about who belongs.
+      expect(prisma.roomMember.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it("refuses to remove the room's owner", async () => {
+      await expect(
+        service.removeMember("room-1", "owner-1", "owner-1"),
+      ).rejects.toThrow(BadRequestException);
     });
   });
 

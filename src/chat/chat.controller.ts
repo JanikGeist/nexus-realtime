@@ -21,6 +21,8 @@ import { RenameRoomDto } from "./dto/rename-room.dto";
 import { CreateMessageDto } from "./dto/create-message.dto";
 import { UpdateMessageDto } from "./dto/update-message.dto";
 import { MarkReadDto } from "./dto/mark-read.dto";
+import { AddMemberDto } from "./dto/add-member.dto";
+import { UpdateMemberDto } from "./dto/update-member.dto";
 import { QueryMessagesDto } from "./dto/query-messages.dto";
 
 /**
@@ -83,6 +85,37 @@ export class ChatController {
   @Get(`${ID}/members`)
   members(@CurrentIdentity() identity: Identity, @Param("id") id: string) {
     return this.rooms.members(id, identity.userId);
+  }
+
+  @Post(`${ID}/members`)
+  @HttpCode(204)
+  addMember(
+    @CurrentIdentity() identity: Identity,
+    @Param("id") id: string,
+    @Body() dto: AddMemberDto,
+  ) {
+    return this.rooms.addMember(
+      id,
+      identity.userId,
+      dto.username,
+      dto.canInvite ?? false,
+    );
+  }
+
+  @Patch(`${ID}/members/:userId`)
+  @HttpCode(204)
+  updateMember(
+    @CurrentIdentity() identity: Identity,
+    @Param("id") id: string,
+    @Param("userId") userId: string,
+    @Body() dto: UpdateMemberDto,
+  ) {
+    return this.rooms.setMemberAccess(
+      id,
+      identity.userId,
+      userId,
+      dto.canInvite,
+    );
   }
 
   @Delete(`${ID}/members/:userId`)

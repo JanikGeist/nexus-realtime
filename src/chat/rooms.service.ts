@@ -217,6 +217,89 @@ export class RoomsService {
   }
 
   /**
+   * Invites someone to a group room.
+   *
+   * Routed through here rather than the client calling nexus-sharing directly,
+   * because only chat knows who opened a room. nexus-sharing sees a resource id
+   * and nothing else, so left to itself it would make whoever granted first the
+   * owner of record - including on a room they had nothing to do with.
+   */
+  async addMember(
+    roomId: string,
+    actorUserId: string,
+    username: string,
+    canInvite = false,
+  ): Promise<void> {
+    const room = await this.membership.requireAdmin(roomId, actorUserId);
+    this.assertRosterIsOurs(room);
+
+    await this.sharing.grant({
+      resourceType: "room",
+      resourceId: room.id,
+      ownerUserId: room.createdBy,
+      granteeUsername: username,
+      write: true,
+      grant: canInvite,
+    });
+
+    this.authorizer.invalidate(roomTopic(roomId));
+    this.realtime.publish(roomTopic(roomId), {
+      type: "room.members.changed",
+      actorUserId,
+      roomId,
+    });
+  }
+
+  /** Promotes or demotes a member's ability to invite others. */
+  async setMemberAccess(
+    roomId: string,
+    actorUserId: string,
+    targetUserId: string,
+    canInvite: boolean,
+  ): Promise<void> {
+    const room = await this.membership.requireAdmin(roomId, actorUserId);
+    this.assertRosterIsOurs(room);
+
+    if (targetUserId === room.createdBy) {
+      throw new BadRequestException("The room's owner always manages it");
+    }
+
+    await this.sharing.grant({
+      resourceType: "room",
+      resourceId: room.id,
+      ownerUserId: room.createdBy,
+      granteeUserId: targetUserId,
+      write: true,
+      grant: canInvite,
+    });
+
+    this.authorizer.invalidate(roomTopic(roomId), targetUserId);
+    this.realtime.publish(roomTopic(roomId), {
+      type: "room.members.changed",
+      actorUserId,
+      roomId,
+    });
+  }
+
+  /**
+   * Only a GROUP room has a roster of its own to change.
+   *
+   * A LINKED room's is the source resource's, so an invite here would have to
+   * be an invite to the trip - which belongs to the service that owns it. A DM
+   * is a fixed pair.
+   */
+  private assertRosterIsOurs(room: Room): void {
+    if (room.kind === "LINKED") {
+      throw new BadRequestException(
+        "Membership of a linked room follows its source resource",
+      );
+    }
+    if (room.kind === "DM") {
+      throw new BadRequestException("A direct message has a fixed pair");
+    }
+  }
+
+  /**
    * Removes someone, or leaves.
    *
    * Only the local membership row is touched here; the share itself is revoked
@@ -236,20 +319,19 @@ export class RoomsService {
       actorUserId,
     );
 
-    if (room.kind === "LINKED") {
-      throw new BadRequestException(
-        "Membership of a linked room follows its source resource",
-      );
-    }
-    if (room.kind === "DM") {
-      throw new BadRequestException(
-        "A direct message has no members to remove",
-      );
-    }
+    this.assertRosterIsOurs(room);
     if (targetUserId !== actorUserId && !access.admin) {
       throw new ForbiddenException("You cannot manage this room");
     }
+    if (targetUserId === room.createdBy) {
+      throw new BadRequestException("The room's owner cannot be removed");
+    }
 
+    // The share is the authority - deleting only the local row would leave the
+    // person still a member, since access() resolves through nexus-sharing.
+    // Revoked first so a failure here surfaces rather than leaving the two
+    // disagreeing about who belongs.
+    await this.sharing.revoke("room", roomId, targetUserId);
     await this.prisma.roomMember.deleteMany({
       where: { roomId, userId: targetUserId },
     });
