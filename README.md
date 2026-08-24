@@ -1,0 +1,111 @@
+# nexus-realtime
+
+The platform's live-update hub, with chat as its first tenant.
+
+Two things live here, and the separation is the point:
+
+- **`src/realtime/`** — a generic hub. Topics, subscriptions, presence, typing,
+  replay, and one SSE stream per browser tab. It knows nothing about chat.
+- **`src/chat/`** — rooms, messages, and read receipts, built as an ordinary
+  consumer of that hub.
+
+Any service can publish to a topic (`POST /internal/publish`) and any resource
+type can claim one by registering a resolver. Chat is the proof that the shape
+works, not the reason it exists.
+
+## Why SSE rather than WebSockets
+
+The platform has exactly one auth gate: Traefik `forwardAuth` → oauth2-proxy →
+`X-Auth-Request-*` headers. SSE crosses that gate on every connect *and every
+reconnect*. A WebSocket crosses it once, at the handshake, and is an opaque byte
+stream afterwards.
+
+That difference decides three things:
+
+- **Role changes keep propagating.** oauth2-proxy re-issues the token every
+  `COOKIE_REFRESH` (4m); a reconnecting stream picks the new roles up. A socket
+  held open for six hours never would.
+- **Revocation stays cheap.** An open stream re-checks its topics every 5
+  minutes and drops the ones the viewer has lost, because a stream can outlive a
+  revoked membership by hours.
+- **`Last-Event-ID` is free.** The browser resends the cursor after a dropped
+  connection and the gap is replayed. Over a WebSocket that is a hand-rolled
+  sequence protocol.
+
+Upstream traffic — a 20s heartbeat and the occasional view change — goes over
+two ordinary POSTs. If a tenant ever needs high-frequency upstream (a shared
+cursor, live drawing), add a WebSocket gateway beside the hub; the topic and
+event contract does not care what carries it.
+
+## Topics
+
+A topic is `<resourceType>:<resourceId>` — `room:<uuid>`, `trip:<uuid>`.
+
+The `resourceType` half decides who may subscribe. Each type registers a
+`TopicResolver` with `TopicAuthorizer`; a type nobody has claimed is
+unsubscribable by anyone, which is the safe default rather than an oversight.
+
+## Membership
+
+Chat has two authorities, by room kind:
+
+| Kind | Membership lives in | Why |
+|---|---|---|
+| `DM` | this service | A fixed pair has no invites, no roles, nothing to revoke |
+| `GROUP` | nexus-sharing, `room` | Members with `permGrant` can invite others |
+| `LINKED` | nexus-sharing, the source resource | The room's roster *is* the trip's roster |
+
+A `LINKED` room stores `sourceType`/`sourceId` and copies nothing. Removing
+someone from the trip removes them from its chat, with no sync step and no
+window in which the two disagree. The owning service calls
+`POST /internal/rooms` once, at creation, and never again — there is deliberately
+no add-member counterpart.
+
+The local `RoomMember` table holds **no permissions**. Read cursors, mute
+settings and join times only: state that can be rebuilt from nothing, and
+therefore state that cannot drift from the roster.
+
+## API
+
+```
+GET    /stream?topics=a,b      SSE. ready → subscribed → events. Honours Last-Event-ID.
+POST   /subscribe              { connectionId, topics[] } → { subscribed[], denied[] }
+POST   /unsubscribe            { connectionId, topics[] }
+POST   /presence               { connectionId, topic, view } — heartbeat and typing
+POST   /internal/publish       { topic, type, actorUserId?, data? }   [delegation JWT]
+POST   /internal/rooms         { sourceType, sourceId, title?, createdBy } [delegation JWT]
+
+GET    /rooms                  your rooms, with unread counts
+POST   /rooms                  open a group room
+POST   /rooms/dm               { userId } — idempotent
+GET    /rooms/:id  ·  PATCH /rooms/:id  ·  GET /rooms/:id/members
+DELETE /rooms/:id/members/:userId
+GET    /rooms/:id/messages     ?before=<seq>|?after=<seq>&limit=
+POST   /rooms/:id/messages     { body, replyToId? }
+PATCH  /rooms/:id/messages/:messageId   ·   DELETE the same
+POST   /rooms/:id/read         { messageId }
+```
+
+Traefik strips `/api/realtime` and `/api/chat`, so both prefixes reach this
+service and controllers mount at the root.
+
+Events carry **ids and the actor, never rows** — subscribers re-fetch, which
+keeps each reader's own shaping correct without serialising a different body per
+subscriber. Presence and read receipts are the exceptions, because neither has a
+row worth fetching.
+
+## Scaling
+
+Presence, subscriptions and the replay buffer are per-process, and this runs as
+a single container. `EventBus` is an abstract class with one in-memory
+implementation, bound in `RealtimeModule` — that binding is the line a
+Redis-backed deployment changes, and the fan-out is the piece that has to cross
+the process boundary first.
+
+## Commands
+
+```bash
+npm run lint:check && npm run typecheck && npm run format:check && npm test
+npm run start:dev
+npm run prisma:migrate:dev
+```
