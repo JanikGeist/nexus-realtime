@@ -1,0 +1,217 @@
+import { HttpException, Injectable, Logger } from "@nestjs/common";
+import * as jwt from "jsonwebtoken";
+
+const SHARING_URL = process.env["SHARING_URL"] ?? "http://nexus-sharing:3000";
+const INTERNAL_JWT_SECRET = process.env["INTERNAL_JWT_SECRET"] ?? "";
+const INTERNAL_JWT_ISSUER =
+  process.env["INTERNAL_JWT_ISSUER"] ?? "http://auth.localhost";
+const REQUEST_TIMEOUT_MS = Number.parseInt(
+  process.env["SHARING_TIMEOUT_MS"] ?? "5000",
+  10,
+);
+
+/** One member of a resource, as nexus-sharing projects them. */
+export interface ShareMember {
+  id: string;
+  granteeUserId: string;
+  granteeUsername: string;
+  permWrite: boolean;
+  permGrant: boolean;
+}
+
+export interface MembershipCheck {
+  member: boolean;
+  owner: boolean;
+  permWrite: boolean;
+  permGrant: boolean;
+}
+
+/** One resource a user holds access to, with what that access allows. */
+export interface GrantedResource {
+  resourceType: string;
+  resourceId: string;
+  permWrite: boolean;
+  permGrant: boolean;
+}
+
+const NOT_A_MEMBER: MembershipCheck = {
+  member: false,
+  owner: false,
+  permWrite: false,
+  permGrant: false,
+};
+
+/**
+ * Membership for group and linked rooms, read from nexus-sharing.
+ *
+ * Nothing is mirrored locally on purpose. A room backed by a trip is a room
+ * whose roster IS the trip's roster, so removing someone from the trip removes
+ * them from the chat with no sync step, no code in the owning service, and no
+ * window in which the two disagree.
+ */
+@Injectable()
+export class SharingClient {
+  private readonly logger = new Logger(SharingClient.name);
+
+  /**
+   * Whether one user may act on one resource.
+   *
+   * Fails closed. A membership service that is unreachable must not turn into
+   * an open door, so an error here reads as "not a member" rather than
+   * propagating — the caller is an authorization check, and its safe answer is
+   * no.
+   */
+  async check(
+    resourceType: string,
+    resourceId: string,
+    userId: string,
+  ): Promise<MembershipCheck> {
+    const query = new URLSearchParams({ resourceType, resourceId, userId });
+    try {
+      return await this.get<MembershipCheck>(`/internal/shares/check?${query}`);
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Membership check failed for ${resourceType}:${resourceId}: ${String(err)}`,
+      );
+      return NOT_A_MEMBER;
+    }
+  }
+
+  /**
+   * Everyone on a resource. Unlike `check` this throws: it backs a roster the
+   * user explicitly asked for, and an empty list would be a lie rather than a
+   * safe default.
+   */
+  async members(
+    resourceType: string,
+    resourceId: string,
+  ): Promise<ShareMember[]> {
+    const query = new URLSearchParams({ resourceType, resourceId });
+    return this.get<ShareMember[]>(`/internal/shares?${query}`);
+  }
+
+  /**
+   * Every resource this user holds a share on, optionally narrowed to one type.
+   *
+   * Fails soft like `check` does — a room list missing its group rooms is a
+   * degraded page, while a thrown error is a blank one, and nexus-sharing being
+   * briefly unreachable should not take chat down with it.
+   */
+  async grantedTo(
+    userId: string,
+    resourceType?: string,
+  ): Promise<GrantedResource[]> {
+    const query = new URLSearchParams({ userId });
+    if (resourceType) query.set("resourceType", resourceType);
+    try {
+      return await this.get<GrantedResource[]>(
+        `/internal/shares/granted?${query}`,
+      );
+    } catch (err: unknown) {
+      this.logger.warn(`Granted listing failed for ${userId}: ${String(err)}`);
+      return [];
+    }
+  }
+
+  /**
+   * Grants access on a resource this service owns the authorization rules for.
+   *
+   * `ownerUserId` is passed explicitly because nexus-sharing cannot know who
+   * opened a chat room. Throws rather than failing soft: an invite that
+   * silently does nothing is worse than one that reports it failed.
+   */
+  async grant(input: {
+    resourceType: string;
+    resourceId: string;
+    ownerUserId: string;
+    granteeUsername?: string;
+    granteeUserId?: string;
+    write?: boolean;
+    grant?: boolean;
+  }): Promise<void> {
+    await this.send("POST", "/internal/shares", input);
+  }
+
+  async revoke(
+    resourceType: string,
+    resourceId: string,
+    granteeUserId: string,
+  ): Promise<void> {
+    await this.send("DELETE", "/internal/shares", {
+      resourceType,
+      resourceId,
+      granteeUserId,
+    });
+  }
+
+  private async send(
+    method: "POST" | "DELETE",
+    path: string,
+    body: unknown,
+  ): Promise<void> {
+    const res = await fetch(`${SHARING_URL}${path}`, {
+      method,
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${this.token()}`,
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+
+    if (!res.ok) await this.fail(res);
+  }
+
+  /**
+   * Turns nexus-sharing's answer into this service's.
+   *
+   * A 4xx here is about the request the caller made - an unknown username, a
+   * resource type that is not shareable - so it is passed through with its
+   * status and message. Reporting "internal server error" for a typo'd name
+   * would blame the server for the user's typo, and leave the UI nothing
+   * useful to show.
+   */
+  private async fail(res: Response): Promise<never> {
+    const text = await res.text().catch(() => "");
+    if (res.status >= 400 && res.status < 500) {
+      const message = (() => {
+        try {
+          return (JSON.parse(text) as { message?: string | string[] }).message;
+        } catch {
+          return undefined;
+        }
+      })();
+      throw new HttpException(
+        {
+          message: message ?? "Request rejected by nexus-sharing",
+          statusCode: res.status,
+        },
+        res.status,
+      );
+    }
+    throw new Error(
+      `nexus-sharing responded ${res.status}: ${text.slice(0, 200)}`,
+    );
+  }
+
+  private async get<T>(path: string): Promise<T> {
+    const res = await fetch(`${SHARING_URL}${path}`, {
+      headers: { authorization: `Bearer ${this.token()}` },
+      // Bound the call so a slow or stuck nexus-sharing cannot stall a message
+      // send behind it.
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+
+    if (!res.ok) await this.fail(res);
+
+    return (await res.json()) as T;
+  }
+
+  private token(): string {
+    return jwt.sign({ caller: "nexus-realtime" }, INTERNAL_JWT_SECRET, {
+      algorithm: "HS256",
+      issuer: INTERNAL_JWT_ISSUER,
+      expiresIn: 60,
+    });
+  }
+}

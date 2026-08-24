@@ -1,0 +1,197 @@
+import { mockDeep, type DeepMockProxy } from "jest-mock-extended";
+import {
+  ConnectionRegistry,
+  type Connection,
+} from "../../src/realtime/connection.registry";
+import { InMemoryEventBus } from "../../src/realtime/event-bus";
+import { PresenceRegistry } from "../../src/realtime/presence.registry";
+import { RealtimeService } from "../../src/realtime/realtime.service";
+import { ReplayBuffer } from "../../src/realtime/replay.buffer";
+import { TopicAuthorizer } from "../../src/realtime/topic-authorizer";
+
+function makeConnection(id = "conn-1", userId = "user-1"): Connection {
+  return {
+    id,
+    userId,
+    username: "ann",
+    subscriptions: new Map(),
+    write: jest.fn().mockReturnValue(true),
+    close: jest.fn(),
+  };
+}
+
+describe("RealtimeService", () => {
+  let service: RealtimeService;
+  let connections: ConnectionRegistry;
+  let presence: PresenceRegistry;
+  let bus: InMemoryEventBus;
+  let replay: ReplayBuffer;
+  let authorizer: DeepMockProxy<TopicAuthorizer>;
+
+  beforeEach(() => {
+    connections = new ConnectionRegistry();
+    presence = new PresenceRegistry();
+    bus = new InMemoryEventBus();
+    replay = new ReplayBuffer();
+    authorizer = mockDeep<TopicAuthorizer>();
+    authorizer.mayRead.mockResolvedValue(true);
+    service = new RealtimeService(
+      connections,
+      presence,
+      bus,
+      replay,
+      authorizer as unknown as TopicAuthorizer,
+    );
+  });
+
+  describe("publish", () => {
+    it("records before emitting, so a reconnect can still ask for it", () => {
+      service.publish("room:1", { type: "x", actorUserId: null });
+
+      expect(replay.size("room:1")).toBe(1);
+    });
+
+    it("stamps the delivered frame with its replay id", async () => {
+      const connection = makeConnection();
+      connections.add(connection);
+      await service.subscribe(connection, "room:1");
+      (connection.write as jest.Mock).mockClear();
+
+      service.publish("room:1", { type: "x", actorUserId: null });
+
+      const [id] = (connection.write as jest.Mock).mock.calls[0]!;
+      expect(id).toBeGreaterThan(0);
+    });
+
+    it("hides the internal id from the payload", async () => {
+      const connection = makeConnection();
+      connections.add(connection);
+      await service.subscribe(connection, "room:1");
+      (connection.write as jest.Mock).mockClear();
+
+      service.publish("room:1", { type: "x", actorUserId: null });
+
+      const [, , data] = (connection.write as jest.Mock).mock.calls[0]!;
+      expect(data).not.toHaveProperty("__id");
+    });
+  });
+
+  describe("subscribe", () => {
+    it("refuses a topic the authorizer denies", async () => {
+      authorizer.mayRead.mockResolvedValue(false);
+      const connection = makeConnection();
+
+      await expect(service.subscribe(connection, "room:1")).resolves.toBe(
+        false,
+      );
+      expect(connection.subscriptions.size).toBe(0);
+    });
+
+    it("is idempotent", async () => {
+      const connection = makeConnection();
+
+      await service.subscribe(connection, "room:1");
+      await service.subscribe(connection, "room:1");
+
+      expect(bus.subscriberCount("room:1")).toBe(1);
+    });
+
+    it("delivers the subscriber its own arrival snapshot", async () => {
+      const connection = makeConnection();
+
+      await service.subscribe(connection, "room:1");
+
+      const events = (connection.write as jest.Mock).mock.calls.map(
+        (c) => c[1],
+      );
+      expect(events).toContain("presence");
+    });
+  });
+
+  describe("unsubscribe", () => {
+    it("detaches from the bus and the roster", async () => {
+      const connection = makeConnection();
+      await service.subscribe(connection, "room:1");
+
+      service.unsubscribe(connection, "room:1");
+
+      expect(bus.subscriberCount("room:1")).toBe(0);
+      expect(presence.snapshot("room:1")).toEqual([]);
+    });
+  });
+
+  describe("disconnect", () => {
+    it("tears down every topic the connection held", async () => {
+      const connection = makeConnection();
+      connections.add(connection);
+      await service.subscribe(connection, "room:1");
+      await service.subscribe(connection, "room:2");
+
+      service.disconnect(connection.id);
+
+      expect(bus.subscriberCount("room:1")).toBe(0);
+      expect(bus.subscriberCount("room:2")).toBe(0);
+      expect(presence.presenceCount()).toBe(0);
+      expect(connections.count()).toBe(0);
+    });
+  });
+
+  describe("reauthorize", () => {
+    it("drops a topic whose access ended, and tells the client", async () => {
+      const connection = makeConnection();
+      connections.add(connection);
+      await service.subscribe(connection, "room:1");
+      await service.subscribe(connection, "room:2");
+      (connection.write as jest.Mock).mockClear();
+
+      authorizer.mayRead.mockImplementation(
+        async (topic: string) => topic !== "room:1",
+      );
+      await service.reauthorize(connection);
+
+      const revoked = (connection.write as jest.Mock).mock.calls.filter(
+        (c) => c[1] === "revoked",
+      );
+      expect(revoked).toHaveLength(1);
+      expect(revoked[0]![2]).toEqual({ topic: "room:1" });
+      expect(connection.subscriptions.has("room:1")).toBe(false);
+      // The topic it still belongs to is left alone.
+      expect(connection.subscriptions.has("room:2")).toBe(true);
+    });
+
+    it("leaves everything in place while access holds", async () => {
+      const connection = makeConnection();
+      connections.add(connection);
+      await service.subscribe(connection, "room:1");
+
+      await service.reauthorize(connection);
+
+      expect(connection.subscriptions.has("room:1")).toBe(true);
+    });
+  });
+
+  describe("sweep", () => {
+    it("re-broadcasts a roster after evicting a silent connection", async () => {
+      const stale = makeConnection("stale");
+      const watcher = makeConnection("watcher", "user-2");
+      await service.subscribe(stale, "room:1");
+      await service.subscribe(watcher, "room:1");
+      (watcher.write as jest.Mock).mockClear();
+
+      service.sweep(Date.now() + 60_000);
+
+      const events = (watcher.write as jest.Mock).mock.calls.map((c) => c[1]);
+      expect(events).toContain("presence");
+    });
+  });
+
+  describe("isPresent", () => {
+    it("reports whether someone is watching a topic", async () => {
+      const connection = makeConnection();
+      await service.subscribe(connection, "room:1");
+
+      expect(service.isPresent("room:1", "user-1")).toBe(true);
+      expect(service.isPresent("room:1", "user-2")).toBe(false);
+    });
+  });
+});

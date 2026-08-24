@@ -1,0 +1,133 @@
+import { type INestApplication, ValidationPipe } from "@nestjs/common";
+import { Test } from "@nestjs/testing";
+import { mockDeep, type DeepMockProxy } from "jest-mock-extended";
+import request = require("supertest");
+import { AppModule } from "../src/app.module";
+import { PrismaService } from "../src/prisma/prisma.service";
+import { SharingClient } from "../src/sharing/sharing.client";
+
+const USER = "11111111-1111-1111-1111-111111111111";
+// Real v4 shapes: class-validator checks the version and variant nibbles, so
+// a run of repeated digits is rejected before any handler sees it.
+const ROOM = "22222222-2222-4222-8222-222222222222";
+const OTHER_USER = "33333333-3333-4333-8333-333333333333";
+const IDENTITY = {
+  "x-auth-request-user": USER,
+  "x-auth-request-email": "u@example.com",
+  "x-auth-request-preferred-username": "u",
+  "x-auth-request-groups": "[]",
+};
+
+describe("HTTP routing & validation (e2e)", () => {
+  let app: INestApplication;
+  let prisma: DeepMockProxy<PrismaService>;
+  let sharing: DeepMockProxy<SharingClient>;
+
+  beforeAll(async () => {
+    prisma = mockDeep<PrismaService>();
+    sharing = mockDeep<SharingClient>();
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(PrismaService)
+      .useValue(prisma)
+      .overrideProvider(SharingClient)
+      .useValue(sharing)
+      .compile();
+
+    app = moduleRef.createNestApplication();
+    app.useGlobalPipes(
+      new ValidationPipe({
+        transform: true,
+        whitelist: true,
+        forbidNonWhitelisted: true,
+      }),
+    );
+    await app.init();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it("serves /health without auth", async () => {
+    await request(app.getHttpServer())
+      .get("/health")
+      .expect(200, { status: "ok" });
+  });
+
+  it("401s the stream without identity headers", async () => {
+    await request(app.getHttpServer()).get("/stream").expect(401);
+  });
+
+  it("401s the room list without identity headers", async () => {
+    await request(app.getHttpServer()).get("/rooms").expect(401);
+  });
+
+  it("serves the room list under the stripped /api/chat prefix", async () => {
+    prisma.roomMember.findMany.mockResolvedValue([]);
+    sharing.grantedTo.mockResolvedValue([]);
+    prisma.room.findMany.mockResolvedValue([]);
+
+    await request(app.getHttpServer())
+      .get("/rooms")
+      .set(IDENTITY)
+      .expect(200, []);
+  });
+
+  it("routes /rooms/dm to the DM handler, not the :id route", async () => {
+    prisma.room.findUnique.mockResolvedValue(null);
+    prisma.room.create.mockResolvedValue({ id: ROOM, kind: "DM" } as never);
+
+    await request(app.getHttpServer())
+      .post("/rooms/dm")
+      .set(IDENTITY)
+      .send({ userId: OTHER_USER })
+      .expect(201);
+  });
+
+  it("410s a presence beat naming a connection that does not exist", async () => {
+    // The client's move is to reopen the stream, not to retry the beat.
+    await request(app.getHttpServer())
+      .post("/presence")
+      .set(IDENTITY)
+      .send({ connectionId: ROOM, topic: "room:abc", view: "viewing" })
+      .expect(410);
+  });
+
+  it("400s a malformed topic", async () => {
+    await request(app.getHttpServer())
+      .post("/subscribe")
+      .set(IDENTITY)
+      .send({ connectionId: ROOM, topics: ["no-colon"] })
+      .expect(400);
+  });
+
+  it("400s an unknown field", async () => {
+    await request(app.getHttpServer())
+      .post("/rooms")
+      .set(IDENTITY)
+      .send({ title: "General", surprise: true })
+      .expect(400);
+  });
+
+  it("400s an empty message body", async () => {
+    await request(app.getHttpServer())
+      .post(`/rooms/${ROOM}/messages`)
+      .set(IDENTITY)
+      .send({ body: "" })
+      .expect(400);
+  });
+
+  it("rejects an internal publish with no delegation token", async () => {
+    await request(app.getHttpServer())
+      .post("/internal/publish")
+      .send({ topic: "room:abc", type: "x" })
+      .expect(401);
+  });
+
+  it("rejects an internal room open with no delegation token", async () => {
+    await request(app.getHttpServer())
+      .post("/internal/rooms")
+      .send({})
+      .expect(401);
+  });
+});

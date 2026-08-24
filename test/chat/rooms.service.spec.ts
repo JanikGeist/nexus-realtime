@@ -1,0 +1,527 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+} from "@nestjs/common";
+import type { Room } from "@prisma/client";
+import { mockDeep, type DeepMockProxy } from "jest-mock-extended";
+import { RoomsService, dmKeyFor } from "../../src/chat/rooms.service";
+import { PrismaService } from "../../src/prisma/prisma.service";
+import type { RoomMembershipService } from "../../src/chat/room-membership.service";
+import type { SharingClient } from "../../src/sharing/sharing.client";
+import type { UserClient } from "../../src/user/user.client";
+import type { RealtimeService } from "../../src/realtime/realtime.service";
+import type { TopicAuthorizer } from "../../src/realtime/topic-authorizer";
+
+function makeRoom(overrides: Partial<Room> = {}): Room {
+  return {
+    id: "room-1",
+    kind: "GROUP",
+    title: "General",
+    createdBy: "owner-1",
+    sourceType: null,
+    sourceId: null,
+    dmKey: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    ...overrides,
+  };
+}
+
+describe("RoomsService", () => {
+  let service: RoomsService;
+  let prisma: DeepMockProxy<PrismaService>;
+  let membership: DeepMockProxy<RoomMembershipService>;
+  let sharing: DeepMockProxy<SharingClient>;
+  let users: DeepMockProxy<UserClient>;
+  let realtime: DeepMockProxy<RealtimeService>;
+  let authorizer: DeepMockProxy<TopicAuthorizer>;
+
+  beforeEach(() => {
+    prisma = mockDeep<PrismaService>();
+    membership = mockDeep<RoomMembershipService>();
+    sharing = mockDeep<SharingClient>();
+    users = mockDeep<UserClient>();
+    realtime = mockDeep<RealtimeService>();
+    authorizer = mockDeep<TopicAuthorizer>();
+    service = new RoomsService(
+      prisma,
+      membership as unknown as RoomMembershipService,
+      sharing as unknown as SharingClient,
+      users as unknown as UserClient,
+      realtime as unknown as RealtimeService,
+      authorizer as unknown as TopicAuthorizer,
+    );
+  });
+
+  describe("dmKeyFor", () => {
+    it("is the same key whichever of the pair asks first", () => {
+      expect(dmKeyFor("a", "b")).toBe(dmKeyFor("b", "a"));
+    });
+
+    it("differs per pair", () => {
+      expect(dmKeyFor("a", "b")).not.toBe(dmKeyFor("a", "c"));
+    });
+  });
+
+  describe("openDm", () => {
+    it("returns the existing room rather than opening a second one", async () => {
+      const existing = makeRoom({
+        kind: "DM",
+        dmKey: dmKeyFor("user-1", "user-2"),
+      });
+      prisma.room.findUnique.mockResolvedValue(existing);
+
+      await expect(service.openDm("user-1", "user-2")).resolves.toBe(existing);
+      expect(prisma.room.create).not.toHaveBeenCalled();
+    });
+
+    it("creates both membership rows at once", async () => {
+      prisma.room.findUnique.mockResolvedValue(null);
+      prisma.room.create.mockResolvedValue(makeRoom({ kind: "DM" }));
+
+      await service.openDm("user-1", "user-2");
+
+      expect(prisma.room.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            kind: "DM",
+            members: { create: [{ userId: "user-1" }, { userId: "user-2" }] },
+          }),
+        }),
+      );
+    });
+
+    it("refuses a DM with yourself", async () => {
+      await expect(service.openDm("user-1", "user-1")).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+  });
+
+  describe("openLinked", () => {
+    it("is idempotent on the source resource", async () => {
+      const existing = makeRoom({
+        kind: "LINKED",
+        sourceType: "trip",
+        sourceId: "trip-9",
+      });
+      prisma.room.findUnique.mockResolvedValue(existing);
+
+      // The owning service can call this freely — on creation, on retry, on a
+      // redeploy — without ending up with two rooms for one trip.
+      await expect(
+        service.openLinked("trip", "trip-9", "Iceland", "owner-1"),
+      ).resolves.toBe(existing);
+      expect(prisma.room.create).not.toHaveBeenCalled();
+    });
+
+    it("records the source so membership can be resolved later", async () => {
+      prisma.room.findUnique.mockResolvedValue(null);
+      prisma.room.create.mockResolvedValue(makeRoom({ kind: "LINKED" }));
+
+      await service.openLinked("trip", "trip-9", "Iceland", "owner-1");
+
+      expect(prisma.room.create).toHaveBeenCalledWith({
+        data: {
+          kind: "LINKED",
+          title: "Iceland",
+          createdBy: "owner-1",
+          sourceType: "trip",
+          sourceId: "trip-9",
+        },
+      });
+    });
+  });
+
+  describe("removeMember", () => {
+    beforeEach(() => {
+      membership.requireAccess.mockResolvedValue({
+        room: makeRoom(),
+        access: { member: true, write: true, admin: true },
+      });
+    });
+
+    it("refuses on a linked room", async () => {
+      membership.requireAccess.mockResolvedValue({
+        room: makeRoom({
+          kind: "LINKED",
+          sourceType: "trip",
+          sourceId: "trip-9",
+        }),
+        access: { member: true, write: true, admin: true },
+      });
+
+      // Its roster is the trip's. Removing someone here while they remain on the
+      // trip is a state this design cannot represent.
+      await expect(
+        service.removeMember("room-1", "owner-1", "user-2"),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it("refuses on a DM", async () => {
+      membership.requireAccess.mockResolvedValue({
+        room: makeRoom({ kind: "DM", dmKey: "abc" }),
+        access: { member: true, write: true, admin: false },
+      });
+
+      await expect(
+        service.removeMember("room-1", "user-1", "user-2"),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it("lets a member remove themselves without admin", async () => {
+      membership.requireAccess.mockResolvedValue({
+        room: makeRoom(),
+        access: { member: true, write: true, admin: false },
+      });
+
+      await service.removeMember("room-1", "user-2", "user-2");
+
+      expect(prisma.roomMember.deleteMany).toHaveBeenCalled();
+    });
+
+    it("drops the cached authorization for the person removed", async () => {
+      await service.removeMember("room-1", "owner-1", "user-2");
+
+      // Otherwise they keep receiving events for up to the cache window.
+      expect(authorizer.invalidate).toHaveBeenCalledWith(
+        "room:room-1",
+        "user-2",
+      );
+    });
+  });
+
+  describe("members", () => {
+    it("adds the creator, who holds no share of their own", async () => {
+      membership.requireAccess.mockResolvedValue({
+        room: makeRoom({ createdBy: "owner-1" }),
+        access: { member: true, write: true, admin: true },
+      });
+      sharing.members.mockResolvedValue([
+        {
+          id: "s1",
+          granteeUserId: "user-2",
+          granteeUsername: "bo",
+          permWrite: true,
+          permGrant: false,
+        },
+      ]);
+      users.findUsername.mockResolvedValue("ann");
+
+      const members = await service.members("room-1", "owner-1");
+
+      expect(members).toEqual([
+        { userId: "owner-1", username: "ann", write: true, admin: true },
+        { userId: "user-2", username: "bo", write: true, admin: false },
+      ]);
+    });
+
+    it("does not double-list a creator who also holds a share", async () => {
+      membership.requireAccess.mockResolvedValue({
+        room: makeRoom({ createdBy: "owner-1" }),
+        access: { member: true, write: true, admin: true },
+      });
+      sharing.members.mockResolvedValue([
+        {
+          id: "s1",
+          granteeUserId: "owner-1",
+          granteeUsername: "ann",
+          permWrite: true,
+          permGrant: true,
+        },
+      ]);
+
+      const members = await service.members("room-1", "owner-1");
+
+      expect(members).toHaveLength(1);
+      expect(users.findUsername).not.toHaveBeenCalled();
+    });
+
+    it("resolves a DM's pair through nexus-user", async () => {
+      membership.requireAccess.mockResolvedValue({
+        room: makeRoom({ kind: "DM", dmKey: "abc" }),
+        access: { member: true, write: true, admin: false },
+      });
+      prisma.roomMember.findMany.mockResolvedValue([
+        { userId: "user-1" },
+        { userId: "user-2" },
+      ] as never);
+      users.findUsernames.mockResolvedValue(
+        new Map([
+          ["user-1", "ann"],
+          ["user-2", "bo"],
+        ]),
+      );
+
+      const members = await service.members("room-1", "user-1");
+
+      // A DM's pair is stored as ids, so there is no grantee username to read.
+      expect(members.map((m) => m.username)).toEqual(["ann", "bo"]);
+      expect(sharing.members).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("rosters", () => {
+    it("collapses every DM into one query and one name lookup", async () => {
+      prisma.roomMember.findMany.mockResolvedValue([
+        { roomId: "dm-1", userId: "user-1" },
+        { roomId: "dm-1", userId: "user-2" },
+        { roomId: "dm-2", userId: "user-1" },
+        { roomId: "dm-2", userId: "user-3" },
+      ] as never);
+      users.findUsernames.mockResolvedValue(
+        new Map([
+          ["user-1", "ann"],
+          ["user-2", "bo"],
+          ["user-3", "cy"],
+        ]),
+      );
+
+      const out = await service.rosters([
+        makeRoom({ id: "dm-1", kind: "DM", dmKey: "a" }),
+        makeRoom({ id: "dm-2", kind: "DM", dmKey: "b" }),
+      ]);
+
+      // Two rooms, still one round trip each for rows and names.
+      expect(prisma.roomMember.findMany).toHaveBeenCalledTimes(1);
+      expect(users.findUsernames).toHaveBeenCalledTimes(1);
+      expect(out.get("dm-1")!.map((m) => m.username)).toEqual(["ann", "bo"]);
+      expect(sharing.members).not.toHaveBeenCalled();
+    });
+
+    it("reads a linked room's roster from its source resource", async () => {
+      sharing.members.mockResolvedValue([]);
+      users.findUsernames.mockResolvedValue(new Map());
+
+      await service.rosters([
+        makeRoom({ kind: "LINKED", sourceType: "trip", sourceId: "trip-9" }),
+      ]);
+
+      expect(sharing.members).toHaveBeenCalledWith("trip", "trip-9");
+    });
+
+    it("includes the creator, who holds no share", async () => {
+      sharing.members.mockResolvedValue([
+        {
+          id: "s1",
+          granteeUserId: "user-2",
+          granteeUsername: "bo",
+          permWrite: true,
+          permGrant: false,
+        },
+      ]);
+      users.findUsernames.mockResolvedValue(new Map([["owner-1", "ann"]]));
+
+      const out = await service.rosters([makeRoom({ createdBy: "owner-1" })]);
+
+      expect(out.get("room-1")).toEqual([
+        { userId: "owner-1", username: "ann", write: true, admin: true },
+        { userId: "user-2", username: "bo", write: true, admin: false },
+      ]);
+    });
+
+    it("degrades one unreachable roster to empty rather than failing the list", async () => {
+      sharing.members
+        .mockRejectedValueOnce(new Error("sharing is down"))
+        .mockResolvedValueOnce([]);
+      users.findUsernames.mockResolvedValue(new Map());
+
+      const out = await service.rosters([
+        makeRoom({ id: "room-1" }),
+        makeRoom({ id: "room-2" }),
+      ]);
+
+      // A missing facepile is a worse room list, not a broken page.
+      expect(out.get("room-1")).toEqual([]);
+      expect(out.has("room-2")).toBe(true);
+    });
+  });
+
+  describe("addMember", () => {
+    beforeEach(() => {
+      membership.requireAdmin.mockResolvedValue(
+        makeRoom({ createdBy: "owner-1" }),
+      );
+    });
+
+    it("grants the share with the room's creator as owner, not the inviter", async () => {
+      await service.addMember("room-1", "member-1", "newbie");
+
+      // nexus-sharing cannot know who opened a room; left to itself it would
+      // make whoever granted first the owner of record.
+      expect(sharing.grant).toHaveBeenCalledWith(
+        expect.objectContaining({
+          resourceType: "room",
+          resourceId: "room-1",
+          ownerUserId: "owner-1",
+          granteeUsername: "newbie",
+        }),
+      );
+    });
+
+    it("invites without grant rights by default", async () => {
+      await service.addMember("room-1", "owner-1", "newbie");
+
+      expect(sharing.grant).toHaveBeenCalledWith(
+        expect.objectContaining({ grant: false }),
+      );
+    });
+
+    it("can invite someone who may invite others", async () => {
+      await service.addMember("room-1", "owner-1", "newbie", true);
+
+      expect(sharing.grant).toHaveBeenCalledWith(
+        expect.objectContaining({ grant: true }),
+      );
+    });
+
+    it("drops the cached authorization so the invitee can subscribe at once", async () => {
+      await service.addMember("room-1", "owner-1", "newbie");
+
+      expect(authorizer.invalidate).toHaveBeenCalledWith("room:room-1");
+    });
+
+    it("tells the room its roster changed", async () => {
+      await service.addMember("room-1", "owner-1", "newbie");
+
+      expect(realtime.publish).toHaveBeenCalledWith(
+        "room:room-1",
+        expect.objectContaining({ type: "room.members.changed" }),
+      );
+    });
+
+    it("surfaces an unknown username as a 404, not a 500", async () => {
+      sharing.grant.mockRejectedValue(
+        new NotFoundException('User "ghost" not found'),
+      );
+
+      // Blaming the server for the user's typo leaves the UI nothing to show.
+      await expect(
+        service.addMember("room-1", "owner-1", "ghost"),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it("refuses on a linked room", async () => {
+      membership.requireAdmin.mockResolvedValue(
+        makeRoom({ kind: "LINKED", sourceType: "trip", sourceId: "trip-9" }),
+      );
+
+      // Its roster is the trip's; an invite here would have to be an invite to
+      // the trip, which belongs to the service that owns it.
+      await expect(
+        service.addMember("room-1", "owner-1", "newbie"),
+      ).rejects.toThrow(BadRequestException);
+      expect(sharing.grant).not.toHaveBeenCalled();
+    });
+
+    it("refuses on a DM", async () => {
+      membership.requireAdmin.mockResolvedValue(
+        makeRoom({ kind: "DM", dmKey: "abc" }),
+      );
+
+      await expect(
+        service.addMember("room-1", "user-1", "newbie"),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it("refuses someone without admin", async () => {
+      membership.requireAdmin.mockRejectedValue(new ForbiddenException());
+
+      await expect(
+        service.addMember("room-1", "member-2", "newbie"),
+      ).rejects.toThrow(ForbiddenException);
+      expect(sharing.grant).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("setMemberAccess", () => {
+    beforeEach(() => {
+      membership.requireAdmin.mockResolvedValue(
+        makeRoom({ createdBy: "owner-1" }),
+      );
+    });
+
+    it("promotes a member by id, with no username lookup", async () => {
+      await service.setMemberAccess("room-1", "owner-1", "member-2", true);
+
+      expect(sharing.grant).toHaveBeenCalledWith(
+        expect.objectContaining({ granteeUserId: "member-2", grant: true }),
+      );
+    });
+
+    it("refuses to touch the room's owner", async () => {
+      // They hold no share to change, and their rights do not come from one.
+      await expect(
+        service.setMemberAccess("room-1", "owner-1", "owner-1", false),
+      ).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  describe("removeMember revokes the share, not just the local row", () => {
+    beforeEach(() => {
+      membership.requireAccess.mockResolvedValue({
+        room: makeRoom({ createdBy: "owner-1" }),
+        access: { member: true, write: true, admin: true },
+      });
+    });
+
+    it("revokes in nexus-sharing", async () => {
+      await service.removeMember("room-1", "owner-1", "member-2");
+
+      // Deleting only the local row would leave them a member: access()
+      // resolves a group room through nexus-sharing, not through RoomMember.
+      expect(sharing.revoke).toHaveBeenCalledWith("room", "room-1", "member-2");
+    });
+
+    it("does not delete the local row if the revoke fails", async () => {
+      sharing.revoke.mockRejectedValue(new Error("sharing is down"));
+
+      await expect(
+        service.removeMember("room-1", "owner-1", "member-2"),
+      ).rejects.toThrow();
+      // Better to fail loudly than to leave the two disagreeing about who belongs.
+      expect(prisma.roomMember.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it("refuses to remove the room's owner", async () => {
+      await expect(
+        service.removeMember("room-1", "owner-1", "owner-1"),
+      ).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  describe("list", () => {
+    it("spans DMs, group rooms, linked rooms and rooms you created", async () => {
+      prisma.roomMember.findMany.mockResolvedValue([
+        { roomId: "dm-1" },
+      ] as never);
+      sharing.grantedTo.mockResolvedValue([
+        {
+          resourceType: "room",
+          resourceId: "group-1",
+          permWrite: true,
+          permGrant: false,
+        },
+        {
+          resourceType: "trip",
+          resourceId: "trip-9",
+          permWrite: true,
+          permGrant: false,
+        },
+      ]);
+      prisma.room.findMany.mockResolvedValue([]);
+
+      await service.list("user-1");
+
+      const where = prisma.room.findMany.mock.calls[0]![0]!.where as {
+        OR: unknown[];
+      };
+      expect(where.OR).toEqual([
+        { id: { in: ["dm-1", "group-1"] } },
+        { createdBy: "user-1" },
+        { sourceType: "trip", sourceId: "trip-9" },
+      ]);
+    });
+  });
+});

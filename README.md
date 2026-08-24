@@ -61,6 +61,12 @@ window in which the two disagree. The owning service calls
 `POST /internal/rooms` once, at creation, and never again — there is deliberately
 no add-member counterpart.
 
+Display names come from whichever service already has them: nexus-sharing
+carries `granteeUsername` on every share, so group and linked rooms need no
+lookup. A DM's pair and a room's creator hold no share, so those are resolved
+through nexus-user's `/internal/users/{id}` and cached for the process's
+lifetime.
+
 The local `RoomMember` table holds **no permissions**. Read cursors, mute
 settings and join times only: state that can be rebuilt from nothing, and
 therefore state that cannot drift from the roster.

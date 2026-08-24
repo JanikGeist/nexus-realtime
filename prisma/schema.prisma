@@ -1,0 +1,94 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────── Chat ─────────
+//
+// The hub itself persists nothing: topics, presence and subscriptions live in
+// memory and are rebuilt when clients reconnect. Everything below belongs to
+// chat, the hub's first tenant.
+
+model Room {
+  id        String  @id @default(uuid())
+  // DM | GROUP | LINKED
+  kind      String  @db.VarChar(16)
+  title     String? @db.VarChar(255)
+  createdBy String  @map("created_by") @db.VarChar(36)
+
+  // LINKED only: the resource whose membership governs this room. Never copied
+  // here — it is read from nexus-sharing on every authorization, so removing
+  // someone from the trip removes them from its chat with no sync step and no
+  // window in which the two disagree.
+  sourceType String? @map("source_type") @db.VarChar(50)
+  sourceId   String? @map("source_id") @db.VarChar(36)
+
+  // DM only: sha256 of the two user ids sorted and joined, so "open a DM with
+  // X" is idempotent without a query that scans membership looking for a pair.
+  dmKey String? @unique @map("dm_key") @db.VarChar(64)
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  members  RoomMember[]
+  messages Message[]
+
+  @@unique([sourceType, sourceId])
+  @@index([kind])
+  @@map("rooms")
+}
+
+model RoomMember {
+  roomId String @map("room_id")
+  userId String @map("user_id") @db.VarChar(36)
+
+  // No permission columns, deliberately. Authority for GROUP and LINKED rooms
+  // lives in nexus-sharing; for a DM it is the pair itself. Everything here is
+  // per-user state that can be rebuilt from nothing, which is exactly why it
+  // can never drift out of agreement with the roster.
+  lastReadMessageId String?   @map("last_read_message_id")
+  lastReadAt        DateTime? @map("last_read_at")
+  mutedUntil        DateTime? @map("muted_until")
+  joinedAt          DateTime  @default(now()) @map("joined_at")
+
+  room Room @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  @@id([roomId, userId])
+  @@index([userId])
+  @@map("room_members")
+}
+
+model Message {
+  id     String @id @default(uuid())
+  roomId String @map("room_id")
+
+  // Globally monotonic. Both the ordering key and the cursor clients page and
+  // resume from: two messages written in the same millisecond must still have a
+  // total order, which createdAt cannot promise.
+  seq BigInt @unique @default(autoincrement())
+
+  senderId String @map("sender_id") @db.VarChar(36)
+  body     String @db.Text
+
+  // One level only — a reply points at a message, and a reply to a reply still
+  // points at a message. There is no thread entity in v1.
+  replyToId String? @map("reply_to_id")
+
+  // Soft delete: a removed message leaves a tombstone so everyone's transcript
+  // keeps the same shape and replies to it still resolve.
+  editedAt  DateTime? @map("edited_at")
+  deletedAt DateTime? @map("deleted_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  room    Room      @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  replyTo Message?  @relation("MessageReplies", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies Message[] @relation("MessageReplies")
+
+  @@index([roomId, seq])
+  @@map("messages")
+}
