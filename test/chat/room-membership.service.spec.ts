@@ -123,6 +123,25 @@ describe("RoomMembershipService", () => {
       });
     });
 
+    it("admits the creator, who holds no share of their own", async () => {
+      // Regression: nexus-sharing records grantees, so a freshly created room
+      // with nobody invited yet reports its own creator as a non-member — and
+      // the room 404s for the person who just made it.
+      sharing.check.mockResolvedValue(NOT_A_MEMBER);
+
+      await expect(
+        service.access(makeRoom({ createdBy: "owner-1" }), "owner-1"),
+      ).resolves.toEqual({ member: true, write: true, admin: true });
+    });
+
+    it("does not ask nexus-sharing about the creator at all", async () => {
+      sharing.check.mockResolvedValue(NOT_A_MEMBER);
+
+      await service.access(makeRoom({ createdBy: "owner-1" }), "owner-1");
+
+      expect(sharing.check).not.toHaveBeenCalled();
+    });
+
     it("admits a read-only member without write", async () => {
       sharing.check.mockResolvedValue({
         member: true,
@@ -158,6 +177,24 @@ describe("RoomMembershipService", () => {
       // This is what makes removal from the trip removal from its chat, with no
       // sync step in between.
       expect(sharing.check).toHaveBeenCalledWith("trip", "trip-9", "user-1");
+    });
+
+    it("does not honour createdBy on a linked room", async () => {
+      const room = makeRoom({
+        kind: "LINKED",
+        sourceType: "trip",
+        sourceId: "trip-9",
+        createdBy: "owner-1",
+      });
+      sharing.check.mockResolvedValue(NOT_A_MEMBER);
+
+      // Its roster is the trip's. A membership minted from createdBy here is
+      // one that removing them from the trip could never take away.
+      await expect(service.access(room, "owner-1")).resolves.toEqual({
+        member: false,
+        write: false,
+        admin: false,
+      });
     });
 
     it("treats a linked room with no source as unreachable", async () => {

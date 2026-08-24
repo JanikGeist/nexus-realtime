@@ -49,6 +49,19 @@ export class RoomMembershipService {
       return member ? { member: true, write: true, admin: false } : NO_ACCESS;
     }
 
+    // A group room's creator holds no share of their own: nexus-sharing records
+    // grantees, and an owner is not a grantee, so asking it about them returns
+    // "not a member" until they have invited someone. Chat opened the room and
+    // knows who did, so it answers here rather than through a lookup that
+    // structurally cannot know.
+    //
+    // Deliberately not extended to LINKED rooms. Their roster is the source
+    // resource's, and honouring createdBy there would mint one membership that
+    // removing someone from the trip could never take away.
+    if (room.kind === "GROUP" && room.createdBy === userId) {
+      return { member: true, write: true, admin: true };
+    }
+
     const { resourceType, resourceId } = this.authorityFor(room);
     const check = await this.sharing.check(resourceType, resourceId, userId);
     if (!check.member) return NO_ACCESS;
