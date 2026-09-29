@@ -1,10 +1,7 @@
 import { HttpException, Injectable, Logger } from "@nestjs/common";
-import * as jwt from "jsonwebtoken";
+import { DelegationTokenService } from "@janikgeist/nexus-authz";
 
 const SHARING_URL = process.env["SHARING_URL"] ?? "http://nexus-sharing:3000";
-const INTERNAL_JWT_SECRET = process.env["INTERNAL_JWT_SECRET"] ?? "";
-const INTERNAL_JWT_ISSUER =
-  process.env["INTERNAL_JWT_ISSUER"] ?? "http://auth.localhost";
 const REQUEST_TIMEOUT_MS = Number.parseInt(
   process.env["SHARING_TIMEOUT_MS"] ?? "5000",
   10,
@@ -52,6 +49,8 @@ const NOT_A_MEMBER: MembershipCheck = {
 @Injectable()
 export class SharingClient {
   private readonly logger = new Logger(SharingClient.name);
+
+  constructor(private readonly tokens: DelegationTokenService) {}
 
   /**
    * Whether one user may act on one resource.
@@ -153,7 +152,7 @@ export class SharingClient {
       method,
       headers: {
         "content-type": "application/json",
-        authorization: `Bearer ${this.token()}`,
+        authorization: `Bearer ${this.tokens.sign()}`,
       },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -196,7 +195,7 @@ export class SharingClient {
 
   private async get<T>(path: string): Promise<T> {
     const res = await fetch(`${SHARING_URL}${path}`, {
-      headers: { authorization: `Bearer ${this.token()}` },
+      headers: { authorization: `Bearer ${this.tokens.sign()}` },
       // Bound the call so a slow or stuck nexus-sharing cannot stall a message
       // send behind it.
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -205,13 +204,5 @@ export class SharingClient {
     if (!res.ok) await this.fail(res);
 
     return (await res.json()) as T;
-  }
-
-  private token(): string {
-    return jwt.sign({ caller: "nexus-realtime" }, INTERNAL_JWT_SECRET, {
-      algorithm: "HS256",
-      issuer: INTERNAL_JWT_ISSUER,
-      expiresIn: 60,
-    });
   }
 }

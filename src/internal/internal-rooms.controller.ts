@@ -1,5 +1,5 @@
 import { Body, Controller, Post, UseGuards } from "@nestjs/common";
-import { DelegationGuard } from "../authz/delegation.guard";
+import { DelegationGuard } from "@janikgeist/nexus-authz";
 import { RoomsService } from "../chat/rooms.service";
 import { OpenRoomDto } from "./dto/open-room.dto";
 

@@ -1,5 +1,4 @@
 import { Module } from "@nestjs/common";
-import { AuthzModule } from "../authz/authz.module";
 import { ConnectionRegistry } from "./connection.registry";
 import { EventBus, InMemoryEventBus } from "./event-bus";
 import { PresenceRegistry } from "./presence.registry";
@@ -18,7 +17,6 @@ import { InternalPublishController } from "../internal/internal-publish.controll
  * the single line a Redis-backed deployment would change.
  */
 @Module({
-  imports: [AuthzModule],
   controllers: [RealtimeController, InternalPublishController],
   providers: [
     ConnectionRegistry,

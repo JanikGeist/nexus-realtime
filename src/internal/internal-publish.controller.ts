@@ -6,7 +6,7 @@ import {
   Post,
   UseGuards,
 } from "@nestjs/common";
-import { DelegationGuard } from "../authz/delegation.guard";
+import { DelegationGuard } from "@janikgeist/nexus-authz";
 import { RealtimeService } from "../realtime/realtime.service";
 import { PublishDto } from "./dto/publish.dto";
 

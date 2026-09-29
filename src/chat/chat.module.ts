@@ -1,5 +1,4 @@
 import { Module } from "@nestjs/common";
-import { AuthzModule } from "../authz/authz.module";
 import { RealtimeModule } from "../realtime/realtime.module";
 import { SharingModule } from "../sharing/sharing.module";
 import { NotificationsModule } from "../notifications/notifications.module";
@@ -17,13 +16,7 @@ import { InternalRoomsController } from "../internal/internal-rooms.controller";
  * RoomTopicResolver — nothing in RealtimeModule knows this module exists.
  */
 @Module({
-  imports: [
-    AuthzModule,
-    RealtimeModule,
-    SharingModule,
-    NotificationsModule,
-    UserModule,
-  ],
+  imports: [RealtimeModule, SharingModule, NotificationsModule, UserModule],
   controllers: [ChatController, InternalRoomsController],
   providers: [
     RoomsService,
