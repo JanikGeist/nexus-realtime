@@ -11,11 +11,13 @@ import {
   Res,
   UseGuards,
 } from "@nestjs/common";
+import {
+  CurrentIdentity,
+  ForwardedIdentityGuard,
+  type Identity,
+} from "@janikgeist/nexus-authz";
 import { randomUUID } from "node:crypto";
 import type { Request, Response } from "express";
-import { ForwardedIdentityGuard } from "../authz/forwarded-identity.guard";
-import { CurrentIdentity } from "../authz/identity.decorator";
-import type { Identity } from "../authz/identity";
 import { ConnectionRegistry, type Connection } from "./connection.registry";
 import { ReplayBuffer } from "./replay.buffer";
 import { RealtimeService } from "./realtime.service";

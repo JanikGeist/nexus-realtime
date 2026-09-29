@@ -1,10 +1,7 @@
 import { Injectable, Logger } from "@nestjs/common";
-import * as jwt from "jsonwebtoken";
+import { DelegationTokenService } from "@janikgeist/nexus-authz";
 
 const USER_URL = process.env["USER_URL"] ?? "http://nexus-user";
-const INTERNAL_JWT_SECRET = process.env["INTERNAL_JWT_SECRET"] ?? "";
-const INTERNAL_JWT_ISSUER =
-  process.env["INTERNAL_JWT_ISSUER"] ?? "http://auth.localhost";
 const REQUEST_TIMEOUT_MS = Number.parseInt(
   process.env["USER_TIMEOUT_MS"] ?? "5000",
   10,
@@ -35,6 +32,8 @@ export class UserClient {
   private readonly logger = new Logger(UserClient.name);
   private readonly cache = new Map<string, string | null>();
 
+  constructor(private readonly tokens: DelegationTokenService) {}
+
   /** Several subs at once, in one pass, deduplicated and cached. */
   async findUsernames(subs: string[]): Promise<Map<string, string | null>> {
     const unique = [...new Set(subs)];
@@ -51,7 +50,7 @@ export class UserClient {
 
     try {
       const res = await fetch(`${USER_URL}/internal/users/${sub}`, {
-        headers: { authorization: `Bearer ${this.mintDelegationToken()}` },
+        headers: { authorization: `Bearer ${this.tokens.sign()}` },
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
       if (!res.ok) {
@@ -65,13 +64,5 @@ export class UserClient {
       this.logger.warn(`Failed to resolve username for ${sub}: ${String(err)}`);
       return null;
     }
-  }
-
-  private mintDelegationToken(): string {
-    return jwt.sign({ caller: "nexus-realtime" }, INTERNAL_JWT_SECRET, {
-      algorithm: "HS256",
-      issuer: INTERNAL_JWT_ISSUER,
-      expiresIn: 60,
-    });
   }
 }
