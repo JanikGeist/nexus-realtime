@@ -5,6 +5,7 @@ import { PresenceRegistry } from "./presence.registry";
 import { RealtimeController } from "./realtime.controller";
 import { RealtimeService } from "./realtime.service";
 import { ReplayBuffer } from "./replay.buffer";
+import { ShareRevocationsConsumer } from "./share-revocations.consumer";
 import { TopicAuthorizer } from "./topic-authorizer";
 import { InternalPublishController } from "../internal/internal-publish.controller";
 
@@ -24,6 +25,7 @@ import { InternalPublishController } from "../internal/internal-publish.controll
     ReplayBuffer,
     TopicAuthorizer,
     RealtimeService,
+    ShareRevocationsConsumer,
     { provide: EventBus, useClass: InMemoryEventBus },
   ],
   exports: [RealtimeService, TopicAuthorizer, PresenceRegistry],

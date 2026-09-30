@@ -170,6 +170,38 @@ describe("RealtimeService", () => {
     });
   });
 
+  describe("reauthorizeUser", () => {
+    it("drops the cache and re-checks every open stream of that user now", async () => {
+      const tab1 = makeConnection("tab-1");
+      const tab2 = makeConnection("tab-2");
+      const other = makeConnection("other", "user-2");
+      for (const c of [tab1, tab2, other]) {
+        connections.add(c);
+        await service.subscribe(c, "trip:1");
+      }
+      authorizer.mayRead.mockImplementation(
+        async (topic: string, userId: string) =>
+          !(topic === "trip:1" && userId === "user-1"),
+      );
+
+      const dropped = await service.reauthorizeUser("user-1");
+
+      expect(authorizer.invalidateUser).toHaveBeenCalledWith("user-1");
+      expect(dropped).toBe(2);
+      expect(tab1.subscriptions.has("trip:1")).toBe(false);
+      expect(tab2.subscriptions.has("trip:1")).toBe(false);
+      expect(other.subscriptions.has("trip:1")).toBe(true);
+      const revoked = (tab1.write as jest.Mock).mock.calls.filter(
+        (c) => c[1] === "revoked",
+      );
+      expect(revoked[0]![2]).toEqual({ topic: "trip:1" });
+    });
+
+    it("does nothing for a user without open streams", async () => {
+      await expect(service.reauthorizeUser("nobody")).resolves.toBe(0);
+    });
+  });
+
   describe("sweep", () => {
     it("re-broadcasts a roster after evicting a silent connection", async () => {
       const stale = makeConnection("stale");
