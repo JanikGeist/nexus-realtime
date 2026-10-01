@@ -15,6 +15,7 @@ import { InternalRoomsController } from "../internal/internal-rooms.controller";
  * through RealtimeService and claims the `room` topic type through
  * RoomTopicResolver — nothing in RealtimeModule knows this module exists.
  */
+import { UserCleanupConsumer } from "./user-cleanup.consumer";
 @Module({
   imports: [RealtimeModule, SharingModule, NotificationsModule, UserModule],
   controllers: [ChatController, InternalRoomsController],
@@ -23,6 +24,7 @@ import { InternalRoomsController } from "../internal/internal-rooms.controller";
     MessagesService,
     RoomMembershipService,
     RoomTopicResolver,
+    UserCleanupConsumer,
   ],
   exports: [RoomsService],
 })
