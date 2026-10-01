@@ -110,5 +110,21 @@ describe("TopicAuthorizer", () => {
 
       expect(mayRead).toHaveBeenCalledTimes(4);
     });
+
+    it("invalidateUser drops every answer for that user only", async () => {
+      const mayRead = jest.fn().mockResolvedValue(true);
+      authorizer.register("room", resolver(mayRead));
+
+      await authorizer.mayRead("room:abc", "user-1", 1000);
+      await authorizer.mayRead("room:xyz", "user-1", 1000);
+      await authorizer.mayRead("room:abc", "user-11", 1000);
+      authorizer.invalidateUser("user-1");
+      await authorizer.mayRead("room:abc", "user-1", 1001);
+      await authorizer.mayRead("room:xyz", "user-1", 1001);
+      await authorizer.mayRead("room:abc", "user-11", 1001);
+
+      // user-1 is asked again for both topics; user-11 (a suffix match) is not.
+      expect(mayRead).toHaveBeenCalledTimes(5);
+    });
   });
 });

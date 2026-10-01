@@ -152,6 +152,23 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /**
+   * Re-checks every open stream of one user right away, instead of waiting for
+   * the slow timer. Called when a membership authority reports that this user
+   * lost access somewhere; the cached answers are dropped first, so the check
+   * really asks again. Returns how many subscriptions were dropped.
+   */
+  async reauthorizeUser(userId: string): Promise<number> {
+    this.authorizer.invalidateUser(userId);
+    let dropped = 0;
+    for (const connection of this.connections.forUser(userId)) {
+      const before = connection.subscriptions.size;
+      await this.reauthorize(connection);
+      dropped += before - connection.subscriptions.size;
+    }
+    return dropped;
+  }
+
   /** Is this user watching this topic right now, on any tab? */
   isPresent(topic: Topic, userId: string): boolean {
     return this.presence.hasUser(topic, userId);

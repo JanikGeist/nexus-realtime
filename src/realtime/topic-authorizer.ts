@@ -94,4 +94,11 @@ export class TopicAuthorizer {
       if (key.startsWith(`${topic} `)) this.cache.delete(key);
     }
   }
+
+  /** Forget every cached answer for one user — their memberships changed. */
+  invalidateUser(userId: string): void {
+    for (const key of this.cache.keys()) {
+      if (key.endsWith(` ${userId}`)) this.cache.delete(key);
+    }
+  }
 }
