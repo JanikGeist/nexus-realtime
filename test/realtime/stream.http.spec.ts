@@ -1,9 +1,10 @@
-import { type INestApplication, ValidationPipe } from "@nestjs/common";
+import type { INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { mockDeep, type DeepMockProxy } from "jest-mock-extended";
 import * as http from "node:http";
 import type { AddressInfo } from "node:net";
 import { AppModule } from "../../src/app.module";
+import { configureApp } from "../../src/app.setup";
 import { PrismaService } from "../../src/prisma/prisma.service";
 import { SharingClient } from "../../src/sharing/sharing.client";
 import { RealtimeService } from "../../src/realtime/realtime.service";
@@ -79,9 +80,7 @@ describe("SSE stream (http)", () => {
       .compile();
 
     app = moduleRef.createNestApplication();
-    app.useGlobalPipes(
-      new ValidationPipe({ transform: true, whitelist: true }),
-    );
+    configureApp(app);
     await app.init();
     server = app.getHttpServer() as http.Server;
     await new Promise<void>((resolve) => server.listen(0, resolve));
