@@ -12,6 +12,7 @@ import { RealtimeModule } from "./realtime/realtime.module";
 import { ChatModule } from "./chat/chat.module";
 import { HealthController } from "./health/health.controller";
 
+import { McpApprovalsModule } from "./mcp-approvals/mcp-approvals.module";
 @Module({
   imports: [
     PrismaModule,
@@ -33,6 +34,7 @@ import { HealthController } from "./health/health.controller";
     }),
     RealtimeModule,
     ChatModule,
+    McpApprovalsModule,
   ],
   controllers: [HealthController],
 })
