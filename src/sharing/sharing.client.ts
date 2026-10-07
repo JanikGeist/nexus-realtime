@@ -173,18 +173,10 @@ export class SharingClient {
   private async fail(res: Response): Promise<never> {
     const text = await res.text().catch(() => "");
     if (res.status >= 400 && res.status < 500) {
-      const message = (() => {
-        try {
-          return (JSON.parse(text) as { message?: string | string[] }).message;
-        } catch {
-          return undefined;
-        }
-      })();
+      // Thrown as a plain message, so it becomes this service's own
+      // Problem Details `detail` on the way out.
       throw new HttpException(
-        {
-          message: message ?? "Request rejected by nexus-sharing",
-          statusCode: res.status,
-        },
+        sharingMessage(text) ?? "Request rejected by nexus-sharing",
         res.status,
       );
     }
@@ -205,4 +197,26 @@ export class SharingClient {
 
     return (await res.json()) as T;
   }
+}
+
+/**
+ * The human-readable reason in a nexus-sharing error body: Problem Details
+ * `detail`, or the `message` (string or list) of an older nexus-sharing.
+ */
+function sharingMessage(text: string): string | undefined {
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (!body || typeof body !== "object") return undefined;
+  const { detail, message } = body as { detail?: unknown; message?: unknown };
+  if (typeof detail === "string" && detail) return detail;
+  if (typeof message === "string" && message) return message;
+  if (Array.isArray(message)) {
+    const joined = message.filter((m) => typeof m === "string").join(", ");
+    return joined || undefined;
+  }
+  return undefined;
 }
