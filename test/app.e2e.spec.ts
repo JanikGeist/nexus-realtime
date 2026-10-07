@@ -1,8 +1,9 @@
-import { type INestApplication, ValidationPipe } from "@nestjs/common";
+import type { INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { mockDeep, type DeepMockProxy } from "jest-mock-extended";
 import request = require("supertest");
 import { AppModule } from "../src/app.module";
+import { configureApp } from "../src/app.setup";
 import { PrismaService } from "../src/prisma/prisma.service";
 import { SharingClient } from "../src/sharing/sharing.client";
 
@@ -34,13 +35,7 @@ describe("HTTP routing & validation (e2e)", () => {
       .compile();
 
     app = moduleRef.createNestApplication();
-    app.useGlobalPipes(
-      new ValidationPipe({
-        transform: true,
-        whitelist: true,
-        forbidNonWhitelisted: true,
-      }),
-    );
+    configureApp(app);
     await app.init();
   });
 
@@ -54,8 +49,19 @@ describe("HTTP routing & validation (e2e)", () => {
       .expect(200, { status: "ok" });
   });
 
-  it("401s the stream without identity headers", async () => {
-    await request(app.getHttpServer()).get("/stream").expect(401);
+  it("401s the stream without identity headers, as a Problem Details body", async () => {
+    const res = await request(app.getHttpServer())
+      .get("/stream")
+      .set("X-Forwarded-Prefix", "/api/realtime")
+      .expect(401)
+      .expect("Content-Type", /^application\/problem\+json/);
+    expect(res.body).toEqual({
+      type: "about:blank",
+      title: "Unauthorized",
+      status: 401,
+      detail: "Missing identity headers",
+      instance: "/api/realtime/stream",
+    });
   });
 
   it("401s the room list without identity headers", async () => {
