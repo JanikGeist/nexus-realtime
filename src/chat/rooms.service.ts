@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from "@nestjs/common";
 import { createHash } from "node:crypto";
@@ -37,6 +38,8 @@ export function dmKeyFor(a: string, b: string): string {
 
 @Injectable()
 export class RoomsService {
+  private readonly logger = new Logger(RoomsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly membership: RoomMembershipService,
@@ -104,6 +107,20 @@ export class RoomsService {
       data: { kind: "GROUP", title: dto.title, createdBy: userId },
     });
     await this.ensureLocalMember(room.id, userId);
+
+    // nexus-sharing refuses a share for a resource whose owner it was never
+    // told about. Invites from here name the owner explicitly, so this matters
+    // for nexus-sharing's own view of the room (POST /shares, the owner audit).
+    // Fire-and-forget is safe because `access()` shortcuts a group room's
+    // creator locally: the room stays usable either way.
+    void this.sharing
+      .setResourceOwner("room", room.id, userId)
+      .catch((err: unknown) => {
+        this.logger.warn(
+          `Failed to register ownership of room ${room.id}: ${String(err)}`,
+        );
+      });
+
     return room;
   }
 

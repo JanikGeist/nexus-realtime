@@ -64,6 +64,34 @@ describe("RoomsService", () => {
     });
   });
 
+  describe("createGroup", () => {
+    beforeEach(() => {
+      prisma.room.create.mockResolvedValue(
+        makeRoom({ id: "room-1", kind: "GROUP", createdBy: "user-1" }),
+      );
+    });
+
+    it("registers the creator as owner of record in nexus-sharing", async () => {
+      sharing.setResourceOwner.mockResolvedValue();
+
+      await service.createGroup("user-1", { title: "Crew" });
+
+      expect(sharing.setResourceOwner).toHaveBeenCalledWith(
+        "room",
+        "room-1",
+        "user-1",
+      );
+    });
+
+    it("still opens the room when nexus-sharing is down", async () => {
+      sharing.setResourceOwner.mockRejectedValue(new Error("sharing is down"));
+
+      await expect(
+        service.createGroup("user-1", { title: "Crew" }),
+      ).resolves.toMatchObject({ id: "room-1" });
+    });
+  });
+
   describe("openDm", () => {
     it("returns the existing room rather than opening a second one", async () => {
       const existing = makeRoom({

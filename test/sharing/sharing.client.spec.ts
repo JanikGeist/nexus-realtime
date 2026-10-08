@@ -86,3 +86,25 @@ describe("SharingClient errors", () => {
     expect((err as Error).message).toMatch(/^nexus-sharing responded 503/);
   });
 });
+
+describe("SharingClient owner of record", () => {
+  const tokens = { sign: () => "token" } as unknown as DelegationTokenService;
+
+  it("registers a room's owner over PUT /internal/resources/owner", async () => {
+    const fetchMock = jest
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(null, { status: 204 }));
+
+    await new SharingClient(tokens).setResourceOwner("room", "r-1", "u-1");
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toMatch(/\/internal\/resources\/owner$/);
+    expect(init.method).toBe("PUT");
+    expect(JSON.parse(init.body as string)).toEqual({
+      resourceType: "room",
+      resourceId: "r-1",
+      ownerUserId: "u-1",
+    });
+    fetchMock.mockRestore();
+  });
+});
