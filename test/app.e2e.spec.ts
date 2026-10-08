@@ -10,6 +10,8 @@ import { AppModule } from "../src/app.module";
 import { configureApp } from "../src/app.setup";
 import { PrismaService } from "../src/prisma/prisma.service";
 import { SharingClient } from "../src/sharing/sharing.client";
+import { RoomsService } from "../src/chat/rooms.service";
+import { MessagesService } from "../src/chat/messages.service";
 
 const USER = "11111111-1111-1111-1111-111111111111";
 // Real v4 shapes: class-validator checks the version and variant nibbles, so
@@ -212,5 +214,54 @@ describe("HTTP routing & validation (e2e)", () => {
         .send({ sourceType: "trip", sourceId: TRIP })
         .expect(204);
     });
+  });
+});
+
+// The single-room read renders a room the way the list does, so the drawer's
+// badge and member count match what the room list showed.
+describe("GET /rooms/:id (e2e)", () => {
+  let app: INestApplication;
+  const rooms = mockDeep<RoomsService>();
+  const messages = mockDeep<MessagesService>();
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(PrismaService)
+      .useValue(mockDeep<PrismaService>())
+      .overrideProvider(RoomsService)
+      .useValue(rooms)
+      .overrideProvider(MessagesService)
+      .useValue(messages)
+      .compile();
+
+    app = moduleRef.createNestApplication();
+    configureApp(app);
+    await app.init();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it("adds unread, the member count and at most five faces", async () => {
+    rooms.get.mockResolvedValue({ id: ROOM, kind: "LINKED" } as never);
+    messages.unreadCounts.mockResolvedValue({ [ROOM]: 3 });
+    const roster = Array.from({ length: 7 }, (_, i) => ({
+      userId: `user-${i}`,
+      username: `u${i}`,
+      write: true,
+      admin: i === 0,
+    }));
+    rooms.rosters.mockResolvedValue(new Map([[ROOM, roster]]));
+
+    const res = await request(app.getHttpServer())
+      .get(`/rooms/${ROOM}`)
+      .set(IDENTITY)
+      .expect(200);
+
+    expect(rooms.get).toHaveBeenCalledWith(ROOM, USER);
+    expect(messages.unreadCounts).toHaveBeenCalledWith([ROOM], USER);
+    expect(res.body).toMatchObject({ id: ROOM, unread: 3, memberCount: 7 });
+    expect(res.body.members).toEqual(roster.slice(0, 5));
   });
 });

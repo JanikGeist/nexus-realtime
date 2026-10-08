@@ -313,6 +313,55 @@ describe("RoomsService", () => {
   });
 
   describe("members", () => {
+    it("lets every member of a linked room write, whatever their share says", async () => {
+      // Must agree with RoomMembershipService.access: the client enables the
+      // composer from this roster.
+      membership.requireAccess.mockResolvedValue({
+        room: makeRoom({
+          kind: "LINKED",
+          sourceType: "trip",
+          sourceId: "trip-9",
+          createdBy: "owner-1",
+        }),
+        access: { member: true, write: true, admin: false },
+      });
+      sharing.members.mockResolvedValue([
+        {
+          id: "s1",
+          granteeUserId: "user-2",
+          granteeUsername: "bo",
+          permWrite: false,
+          permGrant: false,
+        },
+      ]);
+      users.findUsername.mockResolvedValue("ann");
+
+      const members = await service.members("room-1", "user-2");
+
+      expect(members.find((m) => m.userId === "user-2")?.write).toBe(true);
+    });
+
+    it("keeps a read-only share read-only in a group room", async () => {
+      membership.requireAccess.mockResolvedValue({
+        room: makeRoom({ createdBy: "owner-1" }),
+        access: { member: true, write: false, admin: false },
+      });
+      sharing.members.mockResolvedValue([
+        {
+          id: "s1",
+          granteeUserId: "user-2",
+          granteeUsername: "bo",
+          permWrite: false,
+          permGrant: false,
+        },
+      ]);
+      users.findUsername.mockResolvedValue("ann");
+
+      const members = await service.members("room-1", "user-2");
+
+      expect(members.find((m) => m.userId === "user-2")?.write).toBe(false);
+    });
+
     it("adds the creator, who holds no share of their own", async () => {
       membership.requireAccess.mockResolvedValue({
         room: makeRoom({ createdBy: "owner-1" }),
@@ -408,6 +457,34 @@ describe("RoomsService", () => {
       expect(users.findUsernames).toHaveBeenCalledTimes(1);
       expect(out.get("dm-1")!.map((m) => m.username)).toEqual(["ann", "bo"]);
       expect(sharing.members).not.toHaveBeenCalled();
+    });
+
+    it("lets every member of a linked room write, and only there", async () => {
+      sharing.members.mockResolvedValue([
+        {
+          id: "s1",
+          granteeUserId: "user-2",
+          granteeUsername: "bo",
+          permWrite: false,
+          permGrant: false,
+        },
+      ]);
+      users.findUsernames.mockResolvedValue(new Map());
+
+      const out = await service.rosters([
+        makeRoom({
+          id: "linked-1",
+          kind: "LINKED",
+          sourceType: "trip",
+          sourceId: "trip-9",
+        }),
+        makeRoom({ id: "group-1" }),
+      ]);
+
+      const write = (roomId: string) =>
+        out.get(roomId)?.find((m) => m.userId === "user-2")?.write;
+      expect(write("linked-1")).toBe(true);
+      expect(write("group-1")).toBe(false);
     });
 
     it("reads a linked room's roster from its source resource", async () => {
