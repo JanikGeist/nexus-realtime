@@ -10,7 +10,7 @@ import { SharingClient } from "../sharing/sharing.client";
 /** What a given user may do in a given room. */
 export interface RoomAccess {
   member: boolean;
-  /** May post. False for a read-only member of a linked resource. */
+  /** May post. Always true for a member of a linked room. */
   write: boolean;
   /** May invite and remove others. Always false in a DM — there is nobody to add. */
   admin: boolean;
@@ -68,7 +68,12 @@ export class RoomMembershipService {
 
     return {
       member: true,
-      write: check.owner || check.permWrite,
+      // Everyone in a linked room may speak. `permWrite` on the source resource
+      // governs the resource — on a trip it means "may propose and vote" — and
+      // that is a different question from taking part in the conversation about
+      // it. For a linked room, being in it and being able to talk in it are the
+      // same fact.
+      write: room.kind === "LINKED" || check.owner || check.permWrite,
       // A linked room's admin rights follow the source resource: whoever may
       // add people to the trip may add them to its chat, and nobody else.
       admin: check.owner || check.permGrant,

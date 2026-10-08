@@ -197,6 +197,71 @@ describe("RoomMembershipService", () => {
       });
     });
 
+    it("lets a read-only member of the trip speak in its chat", async () => {
+      const room = makeRoom({
+        kind: "LINKED",
+        sourceType: "trip",
+        sourceId: "trip-9",
+      });
+      // No permWrite: on a trip that means "may not propose or vote", which is
+      // a different question from whether they may talk about it.
+      sharing.check.mockResolvedValue({
+        member: true,
+        owner: false,
+        permWrite: false,
+        permGrant: false,
+      });
+
+      await expect(service.access(room, "user-1")).resolves.toEqual({
+        member: true,
+        write: true,
+        admin: false,
+      });
+    });
+
+    it("makes whoever may invite to the trip an admin of its chat", async () => {
+      const room = makeRoom({
+        kind: "LINKED",
+        sourceType: "trip",
+        sourceId: "trip-9",
+      });
+      sharing.check.mockResolvedValue({
+        member: true,
+        owner: false,
+        permWrite: false,
+        permGrant: true,
+      });
+
+      await expect(service.access(room, "user-1")).resolves.toEqual({
+        member: true,
+        write: true,
+        admin: true,
+      });
+    });
+
+    it("admits the trip's owner, who nexus-sharing now knows about", async () => {
+      // Before the resource owner registry, an owner held no share and so came
+      // back as not-a-member — the creator of a trip nobody had been invited to
+      // could not open its own chat.
+      const room = makeRoom({
+        kind: "LINKED",
+        sourceType: "trip",
+        sourceId: "trip-9",
+      });
+      sharing.check.mockResolvedValue({
+        member: true,
+        owner: true,
+        permWrite: true,
+        permGrant: true,
+      });
+
+      await expect(service.access(room, "owner-1")).resolves.toEqual({
+        member: true,
+        write: true,
+        admin: true,
+      });
+    });
+
     it("treats a linked room with no source as unreachable", async () => {
       const room = makeRoom({
         kind: "LINKED",
