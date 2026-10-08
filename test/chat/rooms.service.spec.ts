@@ -128,12 +128,18 @@ describe("RoomsService", () => {
   });
 
   describe("openLinked", () => {
-    it("is idempotent on the source resource", async () => {
-      const existing = makeRoom({
+    function linkedRoom(overrides: Partial<Room> = {}): Room {
+      return makeRoom({
         kind: "LINKED",
+        title: "Iceland",
         sourceType: "trip",
         sourceId: "trip-9",
+        ...overrides,
       });
+    }
+
+    it("is idempotent on the source resource", async () => {
+      const existing = linkedRoom();
       prisma.room.findUnique.mockResolvedValue(existing);
 
       // The owning service can call this freely — on creation, on retry, on a
@@ -142,11 +148,13 @@ describe("RoomsService", () => {
         service.openLinked("trip", "trip-9", "Iceland", "owner-1"),
       ).resolves.toBe(existing);
       expect(prisma.room.create).not.toHaveBeenCalled();
+      expect(prisma.room.update).not.toHaveBeenCalled();
+      expect(realtime.publish).not.toHaveBeenCalled();
     });
 
     it("records the source so membership can be resolved later", async () => {
       prisma.room.findUnique.mockResolvedValue(null);
-      prisma.room.create.mockResolvedValue(makeRoom({ kind: "LINKED" }));
+      prisma.room.create.mockResolvedValue(linkedRoom());
 
       await service.openLinked("trip", "trip-9", "Iceland", "owner-1");
 
@@ -159,6 +167,90 @@ describe("RoomsService", () => {
           sourceId: "trip-9",
         },
       });
+    });
+
+    it("follows the source resource when it is renamed", async () => {
+      const existing = linkedRoom();
+      prisma.room.findUnique.mockResolvedValue(existing);
+      prisma.room.update.mockResolvedValue(linkedRoom({ title: "Sardinia" }));
+
+      await service.openLinked("trip", "trip-9", "Sardinia", "owner-1");
+
+      expect(prisma.room.update).toHaveBeenCalledWith({
+        where: { id: existing.id },
+        data: { title: "Sardinia", createdBy: "owner-1" },
+      });
+      // Null actor: nobody renamed the chat, the trip was renamed.
+      expect(realtime.publish).toHaveBeenCalledWith(`room:${existing.id}`, {
+        type: "room.renamed",
+        actorUserId: null,
+        roomId: existing.id,
+      });
+    });
+
+    it("re-asserts the owner of record without announcing a rename", async () => {
+      // Frozen createdBy is what made honouring it for a linked room unsafe.
+      // A backfill can rebuild it precisely because this call re-asserts it.
+      const existing = linkedRoom({ createdBy: "stale-owner" });
+      prisma.room.findUnique.mockResolvedValue(existing);
+      prisma.room.update.mockResolvedValue(linkedRoom());
+
+      await service.openLinked("trip", "trip-9", "Iceland", "owner-1");
+
+      expect(prisma.room.update).toHaveBeenCalledWith({
+        where: { id: existing.id },
+        data: { createdBy: "owner-1" },
+      });
+      expect(realtime.publish).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("deleteLinked", () => {
+    it("deletes the room and tells anyone watching", async () => {
+      const room = makeRoom({
+        kind: "LINKED",
+        sourceType: "trip",
+        sourceId: "trip-9",
+      });
+      prisma.room.findUnique.mockResolvedValue(room);
+
+      await service.deleteLinked("trip", "trip-9");
+
+      expect(prisma.room.delete).toHaveBeenCalledWith({
+        where: { id: room.id },
+      });
+      expect(authorizer.invalidate).toHaveBeenCalledWith(`room:${room.id}`);
+      expect(realtime.publish).toHaveBeenCalledWith(`room:${room.id}`, {
+        type: "room.deleted",
+        actorUserId: null,
+        roomId: room.id,
+      });
+    });
+
+    it("treats a source with no room as already closed", async () => {
+      // The caller deletes best-effort and may retry, so a second call must not
+      // be an error.
+      prisma.room.findUnique.mockResolvedValue(null);
+
+      await expect(
+        service.deleteLinked("trip", "gone"),
+      ).resolves.toBeUndefined();
+      expect(prisma.room.delete).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("rename", () => {
+    it("refuses a linked room", async () => {
+      // A trip's owner is admin of its chat, so without this they could rename
+      // it — and the next openLinked would put the trip's name straight back.
+      membership.requireAdmin.mockResolvedValue(
+        makeRoom({ kind: "LINKED", sourceType: "trip", sourceId: "trip-9" }),
+      );
+
+      await expect(
+        service.rename("room-1", "owner-1", "Something else"),
+      ).rejects.toThrow(BadRequestException);
+      expect(prisma.room.update).not.toHaveBeenCalled();
     });
   });
 

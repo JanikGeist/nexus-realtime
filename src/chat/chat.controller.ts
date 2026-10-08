@@ -10,6 +10,7 @@ import {
   Query,
   UseGuards,
 } from "@nestjs/common";
+import type { Room } from "@prisma/client";
 import {
   CurrentIdentity,
   ForwardedIdentityGuard,
@@ -49,13 +50,18 @@ export class ChatController {
   /** How many faces the list shows before the rest become a count. */
   private static readonly FACEPILE = 5;
 
-  @Get()
-  async list(@CurrentIdentity() identity: Identity) {
-    const rooms = await this.rooms.list(identity.userId);
+  /**
+   * Rooms as the API renders them: the row plus unread, a member count and the
+   * first few faces.
+   *
+   * Shared by the list and the single-room read so the two cannot drift — a
+   * caller opening one room needs the same unread count it saw in the list.
+   */
+  private async decorate(rooms: Room[], userId: string) {
     const [unread, rosters] = await Promise.all([
       this.messages.unreadCounts(
         rooms.map((r) => r.id),
-        identity.userId,
+        userId,
       ),
       this.rooms.rosters(rooms),
     ]);
@@ -73,6 +79,12 @@ export class ChatController {
     });
   }
 
+  @Get()
+  async list(@CurrentIdentity() identity: Identity) {
+    const rooms = await this.rooms.list(identity.userId);
+    return this.decorate(rooms, identity.userId);
+  }
+
   @Post()
   createGroup(
     @CurrentIdentity() identity: Identity,
@@ -88,8 +100,10 @@ export class ChatController {
   }
 
   @Get(ID)
-  get(@CurrentIdentity() identity: Identity, @Param("id") id: string) {
-    return this.rooms.get(id, identity.userId);
+  async get(@CurrentIdentity() identity: Identity, @Param("id") id: string) {
+    const room = await this.rooms.get(id, identity.userId);
+    const [decorated] = await this.decorate([room], identity.userId);
+    return decorated;
   }
 
   @Patch(ID)

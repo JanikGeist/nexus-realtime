@@ -2,6 +2,10 @@ import type { INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { mockDeep, type DeepMockProxy } from "jest-mock-extended";
 import request = require("supertest");
+import {
+  DelegationTokenService,
+  resolveAuthzOptions,
+} from "@janikgeist/nexus-authz";
 import { AppModule } from "../src/app.module";
 import { configureApp } from "../src/app.setup";
 import { PrismaService } from "../src/prisma/prisma.service";
@@ -135,5 +139,78 @@ describe("HTTP routing & validation (e2e)", () => {
       .post("/internal/rooms")
       .send({})
       .expect(401);
+  });
+
+  describe("DELETE /internal/rooms", () => {
+    const TRIP = "44444444-4444-4444-8444-444444444444";
+
+    function delegationToken(caller = "nexus-vacations"): string {
+      return new DelegationTokenService(
+        resolveAuthzOptions({ serviceName: caller }),
+      ).sign();
+    }
+
+    it("rejects a close with no delegation token", async () => {
+      await request(app.getHttpServer())
+        .delete("/internal/rooms")
+        .send({ sourceType: "trip", sourceId: TRIP })
+        .expect(401);
+    });
+
+    it("rejects a caller that is not allowed", async () => {
+      await request(app.getHttpServer())
+        .delete("/internal/rooms")
+        .set("authorization", `Bearer ${delegationToken("nexus-impostor")}`)
+        .send({ sourceType: "trip", sourceId: TRIP })
+        .expect(403);
+    });
+
+    it("rejects a non-uuid sourceId", async () => {
+      await request(app.getHttpServer())
+        .delete("/internal/rooms")
+        .set("authorization", `Bearer ${delegationToken()}`)
+        .send({ sourceType: "trip", sourceId: "not-a-uuid" })
+        .expect(400);
+    });
+
+    it("rejects an unknown body key", async () => {
+      await request(app.getHttpServer())
+        .delete("/internal/rooms")
+        .set("authorization", `Bearer ${delegationToken()}`)
+        .send({ sourceType: "trip", sourceId: TRIP, roomId: ROOM })
+        .expect(400);
+    });
+
+    it("closes the room for a source that has one", async () => {
+      prisma.room.findUnique.mockResolvedValue({
+        id: ROOM,
+        kind: "LINKED",
+        title: "Iceland",
+        createdBy: OTHER_USER,
+        sourceType: "trip",
+        sourceId: TRIP,
+        dmKey: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+
+      await request(app.getHttpServer())
+        .delete("/internal/rooms")
+        .set("authorization", `Bearer ${delegationToken()}`)
+        .send({ sourceType: "trip", sourceId: TRIP })
+        .expect(204);
+
+      expect(prisma.room.delete).toHaveBeenCalledWith({ where: { id: ROOM } });
+    });
+
+    it("is a no-op for a source with no room", async () => {
+      prisma.room.findUnique.mockResolvedValue(null);
+
+      await request(app.getHttpServer())
+        .delete("/internal/rooms")
+        .set("authorization", `Bearer ${delegationToken()}`)
+        .send({ sourceType: "trip", sourceId: TRIP })
+        .expect(204);
+    });
   });
 });

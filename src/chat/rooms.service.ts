@@ -160,6 +160,12 @@ export class RoomsService {
    * Idempotent on (sourceType, sourceId) so the owning service can call it
    * freely — on trip creation, on the first message, on a retry after a failed
    * deploy — without ever ending up with two rooms for one trip.
+   *
+   * Re-assertable, not merely find-or-create: the source service owns the
+   * room's title and its owner of record, so a second call updates them rather
+   * than being ignored. That is what keeps a renamed trip's chat from drifting,
+   * and what lets a backfill rebuild `createdBy` instead of leaving it frozen
+   * at whatever was true the day the room was opened.
    */
   async openLinked(
     sourceType: string,
@@ -170,10 +176,64 @@ export class RoomsService {
     const existing = await this.prisma.room.findUnique({
       where: { sourceType_sourceId: { sourceType, sourceId } },
     });
-    if (existing) return existing;
+
+    if (existing) {
+      const renamed = title !== null && title !== existing.title;
+      if (!renamed && existing.createdBy === createdBy) return existing;
+
+      const updated = await this.prisma.room.update({
+        where: { id: existing.id },
+        data: { ...(renamed ? { title } : {}), createdBy },
+      });
+
+      // Null actor: nobody renamed the chat, the resource it belongs to was
+      // renamed. Open panels re-read the room on this rather than showing a
+      // title the trip no longer has.
+      if (renamed) {
+        this.realtime.publish(roomTopic(updated.id), {
+          type: "room.renamed",
+          actorUserId: null,
+          roomId: updated.id,
+        });
+      }
+
+      return updated;
+    }
 
     return this.prisma.room.create({
       data: { kind: "LINKED", title, createdBy, sourceType, sourceId },
+    });
+  }
+
+  /**
+   * Closes the room for a source resource that no longer exists.
+   *
+   * The one roster change a linked room cannot read from nexus-sharing. Every
+   * other membership question resolves live against the source; "the source is
+   * gone" does not, because there is nothing left to ask.
+   *
+   * Hard delete — members and messages cascade. A soft `closedAt` would be a
+   * second lifecycle to reason about, and the owning service's own delete has
+   * already told the user everything goes.
+   *
+   * Idempotent: nothing to delete is success, so the caller may retry.
+   */
+  async deleteLinked(sourceType: string, sourceId: string): Promise<void> {
+    const room = await this.prisma.room.findUnique({
+      where: { sourceType_sourceId: { sourceType, sourceId } },
+    });
+    if (!room) return;
+
+    await this.prisma.room.delete({ where: { id: room.id } });
+
+    // Belt and braces. RoomTopicResolver.mayRead already returns false for a
+    // room that is gone, so an open stream would drop the topic at its next
+    // recheck regardless; this makes it immediate.
+    this.authorizer.invalidate(roomTopic(room.id));
+    this.realtime.publish(roomTopic(room.id), {
+      type: "room.deleted",
+      actorUserId: null,
+      roomId: room.id,
     });
   }
 
@@ -181,6 +241,13 @@ export class RoomsService {
     const room = await this.membership.requireAdmin(roomId, userId);
     if (room.kind === "DM") {
       throw new BadRequestException("A direct message cannot be renamed");
+    }
+    // A trip's owner is admin of its chat, so without this they could rename it
+    // — and the next openLinked would put the trip's name straight back.
+    if (room.kind === "LINKED") {
+      throw new BadRequestException(
+        "A linked room's title follows the resource it belongs to",
+      );
     }
 
     const updated = await this.prisma.room.update({
@@ -220,10 +287,14 @@ export class RoomsService {
         : { type: "room", id: room.id };
 
     const shares = await this.sharing.members(source.type, source.id);
+    const linked = room.kind === "LINKED";
     const members = shares.map((s) => ({
       userId: s.granteeUserId,
       username: s.granteeUsername,
-      write: s.permWrite,
+      // Everyone in a linked room may speak — see RoomMembershipService.access.
+      // This has to agree with it: the client decides whether to enable the
+      // composer from the roster, not from its own access check.
+      write: linked || s.permWrite,
       admin: s.permGrant,
     }));
 
@@ -280,10 +351,11 @@ export class RoomsService {
         try {
           const source = this.rosterSource(room);
           const shares = await this.sharing.members(source.type, source.id);
+          const linked = room.kind === "LINKED";
           const members: RoomMemberView[] = shares.map((s) => ({
             userId: s.granteeUserId,
             username: s.granteeUsername,
-            write: s.permWrite,
+            write: linked || s.permWrite,
             admin: s.permGrant,
           }));
           // The creator holds no share, so they are absent from the grantee
