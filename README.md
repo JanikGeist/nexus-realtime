@@ -58,8 +58,15 @@ Chat has two authorities, by room kind:
 A `LINKED` room stores `sourceType`/`sourceId` and copies nothing. Removing
 someone from the trip removes them from its chat, with no sync step and no
 window in which the two disagree. The owning service calls
-`POST /internal/rooms` once, at creation, and never again — there is deliberately
-no add-member counterpart.
+`POST /internal/rooms` when the resource is created; the call is a re-assertion
+keyed on `(sourceType, sourceId)`, so calling it again (a trip rename) re-sets
+title and owner and publishes `room.renamed`. `DELETE /internal/rooms` closes the
+room when the resource is deleted and publishes `room.deleted`. There is
+deliberately no add-member counterpart, and users can't rename a linked room.
+
+Every member of a linked room may post, whatever their share's `permWrite` says.
+`RoomMembershipService.access` and both roster paths must agree on that, since
+the client enables the composer from the roster.
 
 Display names come from whichever service already has them: nexus-sharing
 carries `granteeUsername` on every share, so group and linked rooms need no
@@ -80,8 +87,9 @@ POST   /unsubscribe            { connectionId, topics[] }
 POST   /presence               { connectionId, topic, view } — heartbeat and typing
 POST   /internal/publish       { topic, type, actorUserId?, data? }   [delegation JWT]
 POST   /internal/rooms         { sourceType, sourceId, title?, createdBy } [delegation JWT]
+DELETE /internal/rooms         { sourceType, sourceId } → 204           [delegation JWT]
 
-GET    /rooms                  your rooms, with unread counts
+GET    /rooms                  your rooms, with unread, memberCount and up to 5 members
 POST   /rooms                  open a group room
 POST   /rooms/dm               { userId } — idempotent
 GET    /rooms/:id  ·  PATCH /rooms/:id  ·  GET /rooms/:id/members
