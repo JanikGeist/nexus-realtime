@@ -143,8 +143,28 @@ export class SharingClient {
     });
   }
 
+  /**
+   * Declares this service the owner of a room it opened.
+   *
+   * nexus-sharing records grantees, and an owner is not a grantee, so it needs
+   * telling. Only for GROUP rooms: a LINKED room's authority is its source
+   * resource, which the service owning that resource registers. Registering
+   * the room as well would put two writers on one fact.
+   */
+  async setResourceOwner(
+    resourceType: string,
+    resourceId: string,
+    ownerUserId: string,
+  ): Promise<void> {
+    await this.send("PUT", "/internal/resources/owner", {
+      resourceType,
+      resourceId,
+      ownerUserId,
+    });
+  }
+
   private async send(
-    method: "POST" | "DELETE",
+    method: "POST" | "PUT" | "DELETE",
     path: string,
     body: unknown,
   ): Promise<void> {
