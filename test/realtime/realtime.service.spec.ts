@@ -74,6 +74,22 @@ describe("RealtimeService", () => {
       const [, , data] = (connection.write as jest.Mock).mock.calls[0]!;
       expect(data).not.toHaveProperty("__id");
     });
+
+    it("keeps the real topic on the frame even if the payload names another", async () => {
+      const connection = makeConnection();
+      connections.add(connection);
+      await service.subscribe(connection, "room:1");
+      (connection.write as jest.Mock).mockClear();
+
+      service.publish("room:1", {
+        type: "x",
+        actorUserId: null,
+        topic: "room:2",
+      });
+
+      const [, , data] = (connection.write as jest.Mock).mock.calls[0]!;
+      expect(data).toMatchObject({ topic: "room:1" });
+    });
   });
 
   describe("subscribe", () => {

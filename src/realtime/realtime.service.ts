@@ -79,7 +79,9 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
 
     const unsubscribe = this.bus.subscribe(topic, (event) => {
       const { __id, ...rest } = event as RealtimeEvent & { __id?: number };
-      connection.write(__id ?? 0, event.type, { topic, ...rest });
+      // The real topic last: clients route frames by it, so a `topic` field a
+      // publisher put in its payload must not move the event to another one.
+      connection.write(__id ?? 0, event.type, { ...rest, topic });
     });
     connection.subscriptions.set(topic, unsubscribe);
 

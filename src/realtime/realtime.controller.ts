@@ -171,9 +171,10 @@ export class RealtimeController {
     }
 
     for (const entry of missed) {
+      // Topic last, as on live delivery (RealtimeService.subscribe).
       connection.write(entry.id, entry.event.type, {
-        topic: entry.topic,
         ...entry.event,
+        topic: entry.topic,
       });
     }
   }
