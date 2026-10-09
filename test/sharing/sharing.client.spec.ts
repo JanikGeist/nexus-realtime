@@ -88,7 +88,8 @@ describe("SharingClient errors", () => {
 });
 
 describe("SharingClient owner of record", () => {
-  const tokens = { sign: () => "token" } as unknown as DelegationTokenService;
+  const sign = jest.fn().mockReturnValue("token");
+  const tokens = { sign } as unknown as DelegationTokenService;
 
   it("registers a room's owner over PUT /internal/resources/owner", async () => {
     const fetchMock = jest
@@ -103,8 +104,9 @@ describe("SharingClient owner of record", () => {
     expect(JSON.parse(init.body as string)).toEqual({
       resourceType: "room",
       resourceId: "r-1",
-      ownerUserId: "u-1",
     });
+    // The owner travels as the token's sub, never in the body.
+    expect(sign).toHaveBeenCalledWith("nexus-sharing", { userId: "u-1" });
     fetchMock.mockRestore();
   });
 });
