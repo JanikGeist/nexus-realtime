@@ -63,11 +63,16 @@ export class RoomsService {
    * Plus rooms this user created, since an owner holds no share of their own.
    * A single query spanning all of it would mean mirroring shares locally, which
    * is exactly the drift this design avoids.
+   *
+   * Local rows count only for DMs. A group or linked room gets a row too (read
+   * cursor, mute) once someone posts or reads there, and that row outlives the
+   * share when access is taken away in nexus-sharing, so treating it as access
+   * kept removed members seeing the room.
    */
   async list(userId: string): Promise<Room[]> {
     const [dmRows, granted] = await Promise.all([
       this.prisma.roomMember.findMany({
-        where: { userId },
+        where: { userId, room: { kind: "DM" } },
         select: { roomId: true },
       }),
       this.sharing.grantedTo(userId),
