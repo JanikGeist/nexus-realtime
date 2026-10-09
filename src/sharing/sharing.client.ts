@@ -131,6 +131,21 @@ export class SharingClient {
     await this.send("POST", "/internal/shares", input);
   }
 
+  /**
+   * Changes an existing member's flags. Separate from `grant`, which refuses a
+   * member who is already there: re-granting used to overwrite whatever the
+   * share said, and that let any inviter rewrite another member's rights.
+   */
+  async updateGrant(input: {
+    resourceType: string;
+    resourceId: string;
+    granteeUserId: string;
+    write?: boolean;
+    grant?: boolean;
+  }): Promise<void> {
+    await this.send("PATCH", "/internal/shares", input);
+  }
+
   async revoke(
     resourceType: string,
     resourceId: string,
@@ -164,7 +179,7 @@ export class SharingClient {
   }
 
   private async send(
-    method: "POST" | "PUT" | "DELETE",
+    method: "POST" | "PUT" | "PATCH" | "DELETE",
     path: string,
     body: unknown,
   ): Promise<void> {
