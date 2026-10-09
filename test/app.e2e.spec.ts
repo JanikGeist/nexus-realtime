@@ -12,6 +12,7 @@ import { PrismaService } from "../src/prisma/prisma.service";
 import { SharingClient } from "../src/sharing/sharing.client";
 import { RoomsService } from "../src/chat/rooms.service";
 import { MessagesService } from "../src/chat/messages.service";
+import { RealtimeService } from "../src/realtime/realtime.service";
 
 const USER = "11111111-1111-1111-1111-111111111111";
 // Real v4 shapes: class-validator checks the version and variant nibbles, so
@@ -134,6 +135,55 @@ describe("HTTP routing & validation (e2e)", () => {
       .post("/internal/publish")
       .send({ topic: "room:abc", type: "x" })
       .expect(401);
+  });
+
+  describe("POST /internal/publish", () => {
+    function tokenFor(caller: string): string {
+      return new DelegationTokenService(
+        resolveAuthzOptions({ serviceName: caller }),
+      ).sign();
+    }
+
+    it("lets a caller publish into its own topic type, with the envelope winning over data", async () => {
+      const publish = jest.spyOn(app.get(RealtimeService), "publish");
+
+      await request(app.getHttpServer())
+        .post("/internal/publish")
+        .set("authorization", `Bearer ${tokenFor("nexus-mcp")}`)
+        .send({
+          topic: `mcp-approvals:${USER}`,
+          type: "approval.created",
+          data: {
+            approvalId: "a-1",
+            type: "approval.decided",
+            actorUserId: OTHER_USER,
+          },
+        })
+        .expect(202);
+
+      expect(publish).toHaveBeenCalledWith(`mcp-approvals:${USER}`, {
+        approvalId: "a-1",
+        type: "approval.created",
+        actorUserId: null,
+      });
+      publish.mockRestore();
+    });
+
+    it("403s a caller publishing outside its topic types", async () => {
+      await request(app.getHttpServer())
+        .post("/internal/publish")
+        .set("authorization", `Bearer ${tokenFor("nexus-mcp")}`)
+        .send({ topic: `room:${ROOM}`, type: "message.created" })
+        .expect(403);
+    });
+
+    it("403s an allowed caller that may not publish at all", async () => {
+      await request(app.getHttpServer())
+        .post("/internal/publish")
+        .set("authorization", `Bearer ${tokenFor("nexus-vacations")}`)
+        .send({ topic: `mcp-approvals:${USER}`, type: "approval.created" })
+        .expect(403);
+    });
   });
 
   it("rejects an internal room open with no delegation token", async () => {

@@ -720,5 +720,18 @@ describe("RoomsService", () => {
         { sourceType: "trip", sourceId: "trip-9" },
       ]);
     });
+
+    it("takes only DM rows from the local table, so a removed member's stale row grants nothing", async () => {
+      prisma.roomMember.findMany.mockResolvedValue([]);
+      sharing.grantedTo.mockResolvedValue([]);
+      prisma.room.findMany.mockResolvedValue([]);
+
+      await service.list("user-1");
+
+      expect(prisma.roomMember.findMany).toHaveBeenCalledWith({
+        where: { userId: "user-1", room: { kind: "DM" } },
+        select: { roomId: true },
+      });
+    });
   });
 });

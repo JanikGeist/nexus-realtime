@@ -8,6 +8,7 @@ import { configureApp } from "../../src/app.setup";
 import { PrismaService } from "../../src/prisma/prisma.service";
 import { SharingClient } from "../../src/sharing/sharing.client";
 import { RealtimeService } from "../../src/realtime/realtime.service";
+import { ReplayBuffer } from "../../src/realtime/replay.buffer";
 
 const USER = "11111111-1111-1111-1111-111111111111";
 const IDENTITY = {
@@ -199,6 +200,48 @@ describe("SSE stream (http)", () => {
     expect(body).toMatch(/id: \d+/);
     const message = frames(body).find((f) => f.event === "message.created")!;
     expect(message.data).toMatchObject({ topic: "room:abc", messageId: "m-1" });
+  });
+
+  it("replays a missed event under its real topic, even if the payload names another", async () => {
+    prisma.room.findUnique.mockResolvedValue({
+      id: "abc",
+      kind: "GROUP",
+    } as never);
+    sharing.check.mockResolvedValue({
+      member: true,
+      owner: true,
+      permWrite: true,
+      permGrant: true,
+    });
+
+    const realtime = app.get(RealtimeService);
+    realtime.publish("room:abc", {
+      type: "cursor.moved",
+      actorUserId: null,
+    });
+    realtime.publish("room:abc", {
+      type: "message.spoofed",
+      actorUserId: null,
+      topic: "room:other",
+    });
+    // Resume right after the first one, so only the second is replayed.
+    const resumeFrom = app
+      .get(ReplayBuffer)
+      .since(0, ["room:abc"])!
+      .filter((e) => e.event.type === "cursor.moved")
+      .at(-1)!.id;
+    const streamed = openStream(
+      port,
+      "/stream?topics=room:abc",
+      (b) => b.includes("message.spoofed"),
+      { "last-event-id": String(resumeFrom) },
+    );
+
+    const { body, end } = await streamed;
+    end();
+
+    const replayed = frames(body).find((f) => f.event === "message.spoofed")!;
+    expect(replayed.data).toMatchObject({ topic: "room:abc" });
   });
 
   it("announces presence to the topic on join", async () => {

@@ -4,11 +4,16 @@ import {
   HttpCode,
   HttpStatus,
   Post,
+  Req,
   UseGuards,
 } from "@nestjs/common";
-import { DelegationGuard } from "@janikgeist/nexus-authz";
+import {
+  DelegationGuard,
+  type DelegatedRequest,
+} from "@janikgeist/nexus-authz";
 import { RealtimeService } from "../realtime/realtime.service";
 import { PublishDto } from "./dto/publish.dto";
+import { assertMayPublish } from "./publish-policy";
 
 /**
  * Service-to-service only — never routed through Traefik (there is no rule for
@@ -17,7 +22,8 @@ import { PublishDto } from "./dto/publish.dto";
  * DelegationGuard's HMAC token rather than a browser session.
  *
  * This is the whole publisher-facing surface of the hub: any service that wants
- * its users to see something happen sends it here.
+ * its users to see something happen sends it here, into the topic types it owns
+ * (see publish-policy).
  */
 @Controller("internal/publish")
 @UseGuards(DelegationGuard)
@@ -26,11 +32,17 @@ export class InternalPublishController {
 
   @Post()
   @HttpCode(HttpStatus.ACCEPTED)
-  publish(@Body() dto: PublishDto): { accepted: true } {
+  publish(
+    @Req() req: DelegatedRequest,
+    @Body() dto: PublishDto,
+  ): { accepted: true } {
+    assertMayPublish(req.delegation.caller, dto.topic);
+    // The envelope goes last, so a `type` or `actorUserId` inside `data` can't
+    // pass itself off as a different event or a different actor.
     this.realtime.publish(dto.topic, {
+      ...(dto.data ?? {}),
       type: dto.type,
       actorUserId: dto.actorUserId ?? null,
-      ...(dto.data ?? {}),
     });
     return { accepted: true };
   }
