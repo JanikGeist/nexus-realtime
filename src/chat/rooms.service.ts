@@ -455,12 +455,10 @@ export class RoomsService {
       throw new BadRequestException("The room's owner always manages it");
     }
 
-    await this.sharing.grant({
+    await this.sharing.updateGrant({
       resourceType: "room",
       resourceId: room.id,
-      ownerUserId: room.createdBy,
       granteeUserId: targetUserId,
-      write: true,
       grant: canInvite,
     });
 

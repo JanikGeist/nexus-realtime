@@ -639,12 +639,18 @@ describe("RoomsService", () => {
       );
     });
 
-    it("promotes a member by id, with no username lookup", async () => {
+    it("changes the member's existing share by id, never re-granting it", async () => {
       await service.setMemberAccess("room-1", "owner-1", "member-2", true);
 
-      expect(sharing.grant).toHaveBeenCalledWith(
-        expect.objectContaining({ granteeUserId: "member-2", grant: true }),
-      );
+      // A re-grant is refused for an active member (TKT-116), so the toggle
+      // has to edit the share it already has.
+      expect(sharing.updateGrant).toHaveBeenCalledWith({
+        resourceType: "room",
+        resourceId: "room-1",
+        granteeUserId: "member-2",
+        grant: true,
+      });
+      expect(sharing.grant).not.toHaveBeenCalled();
     });
 
     it("refuses to touch the room's owner", async () => {
