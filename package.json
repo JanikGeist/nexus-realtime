@@ -1,7 +1,7 @@
 {
   "name": "nexus-realtime",
   "version": "1.0.0",
-  "description": "Nexus Realtime service \u2014 platform live-update hub (topics, presence, SSE) with chat as its first tenant",
+  "description": "Nexus Realtime service — platform live-update hub (topics, presence, SSE) with chat as its first tenant",
   "scripts": {
     "build": "nest build",
     "start": "node dist/src/main",
@@ -18,7 +18,7 @@
     "backfill:room-owners": "node dist/scripts/backfill-room-owners.js"
   },
   "dependencies": {
-    "@janikgeist/nexus-authz": "0.7.0",
+    "@janikgeist/nexus-authz": "0.8.0",
     "@janikgeist/nexus-http": "0.2.0",
     "@janikgeist/nexus-messaging": "0.1.1",
     "@nestjs/common": "^10.4.0",

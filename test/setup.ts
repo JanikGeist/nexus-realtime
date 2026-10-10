@@ -7,3 +7,8 @@ process.env["AMQP_URL"] = "amqp://realtime:test@127.0.0.1:1/nexus";
 // The delegation guard fails closed on an empty list, so the e2e cases that
 // exercise a valid internal call need a caller it will accept.
 process.env["ALLOWED_CALLERS"] = "nexus-vacations,nexus-mcp";
+// Lets AuthzModule boot; specs that send an identity replace OIDC_CONFIG with
+// createTestOidc() from @janikgeist/nexus-authz/testing (TKT-126).
+process.env["OIDC_ISSUER"] = "http://auth.test/realms/nexus";
+process.env["OIDC_JWKS_URL"] =
+  "http://keycloak.test/realms/nexus/protocol/openid-connect/certs";

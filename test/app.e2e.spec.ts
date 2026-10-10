@@ -13,18 +13,27 @@ import { SharingClient } from "../src/sharing/sharing.client";
 import { RoomsService } from "../src/chat/rooms.service";
 import { MessagesService } from "../src/chat/messages.service";
 import { RealtimeService } from "../src/realtime/realtime.service";
+import { OIDC_CONFIG } from "@janikgeist/nexus-authz";
+import { createTestOidc, type TestOidc } from "@janikgeist/nexus-authz/testing";
 
 const USER = "11111111-1111-1111-1111-111111111111";
 // Real v4 shapes: class-validator checks the version and variant nibbles, so
 // a run of repeated digits is rejected before any handler sees it.
 const ROOM = "22222222-2222-4222-8222-222222222222";
 const OTHER_USER = "33333333-3333-4333-8333-333333333333";
-const IDENTITY = {
-  "x-auth-request-user": USER,
-  "x-auth-request-email": "u@example.com",
-  "x-auth-request-preferred-username": "u",
-  "x-auth-request-groups": "[]",
-};
+let IDENTITY: Record<string, string>;
+let oidc: TestOidc;
+
+// Signed by a local test issuer, verified for real by the guard (TKT-126).
+beforeAll(async () => {
+  oidc = await createTestOidc();
+  IDENTITY = await oidc.headers({
+    userId: USER,
+    email: "u@example.com",
+    username: "u",
+    roles: ["ROLE_USER"],
+  });
+});
 
 describe("HTTP routing & validation (e2e)", () => {
   let app: INestApplication;
@@ -39,6 +48,8 @@ describe("HTTP routing & validation (e2e)", () => {
       .useValue(prisma)
       .overrideProvider(SharingClient)
       .useValue(sharing)
+      .overrideProvider(OIDC_CONFIG)
+      .useValue(oidc.config)
       .compile();
 
     app = moduleRef.createNestApplication();
@@ -66,7 +77,7 @@ describe("HTTP routing & validation (e2e)", () => {
       type: "about:blank",
       title: "Unauthorized",
       status: 401,
-      detail: "Missing identity headers",
+      detail: "Missing access token",
       instance: "/api/realtime/stream",
     });
   });
@@ -362,6 +373,8 @@ describe("GET /rooms/:id (e2e)", () => {
       .useValue(rooms)
       .overrideProvider(MessagesService)
       .useValue(messages)
+      .overrideProvider(OIDC_CONFIG)
+      .useValue(oidc.config)
       .compile();
 
     app = moduleRef.createNestApplication();
