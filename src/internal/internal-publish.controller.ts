@@ -38,11 +38,12 @@ export class InternalPublishController {
   ): { accepted: true } {
     assertMayPublish(req.delegation.caller, dto.topic);
     // The envelope goes last, so a `type` or `actorUserId` inside `data` can't
-    // pass itself off as a different event or a different actor.
+    // pass itself off as a different event or a different actor. The actor is
+    // the token's `sub`: null for events no person triggered.
     this.realtime.publish(dto.topic, {
       ...(dto.data ?? {}),
       type: dto.type,
-      actorUserId: dto.actorUserId ?? null,
+      actorUserId: req.delegation.userId ?? null,
     });
     return { accepted: true };
   }

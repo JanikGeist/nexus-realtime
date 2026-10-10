@@ -138,10 +138,10 @@ describe("HTTP routing & validation (e2e)", () => {
   });
 
   describe("POST /internal/publish", () => {
-    function tokenFor(caller: string): string {
+    function tokenFor(caller: string, userId?: string): string {
       return new DelegationTokenService(
         resolveAuthzOptions({ serviceName: caller }),
-      ).sign();
+      ).sign("nexus-realtime", { userId });
     }
 
     it("lets a caller publish into its own topic type, with the envelope winning over data", async () => {
@@ -169,6 +169,45 @@ describe("HTTP routing & validation (e2e)", () => {
       publish.mockRestore();
     });
 
+    it("takes the actor from the token's sub", async () => {
+      const publish = jest.spyOn(app.get(RealtimeService), "publish");
+
+      await request(app.getHttpServer())
+        .post("/internal/publish")
+        .set("authorization", `Bearer ${tokenFor("nexus-mcp", USER)}`)
+        .send({ topic: `mcp-approvals:${USER}`, type: "approval.created" })
+        .expect(202);
+
+      expect(publish).toHaveBeenCalledWith(`mcp-approvals:${USER}`, {
+        type: "approval.created",
+        actorUserId: USER,
+      });
+      publish.mockRestore();
+    });
+
+    it("400s an actor in the body: it only comes from the token", async () => {
+      await request(app.getHttpServer())
+        .post("/internal/publish")
+        .set("authorization", `Bearer ${tokenFor("nexus-mcp")}`)
+        .send({
+          topic: `mcp-approvals:${USER}`,
+          type: "approval.created",
+          actorUserId: OTHER_USER,
+        })
+        .expect(400);
+    });
+
+    it("401s a token addressed to another service", async () => {
+      const token = new DelegationTokenService(
+        resolveAuthzOptions({ serviceName: "nexus-mcp" }),
+      ).sign("nexus-sharing");
+      await request(app.getHttpServer())
+        .post("/internal/publish")
+        .set("authorization", `Bearer ${token}`)
+        .send({ topic: `mcp-approvals:${USER}`, type: "approval.created" })
+        .expect(401);
+    });
+
     it("403s a caller publishing outside its topic types", async () => {
       await request(app.getHttpServer())
         .post("/internal/publish")
@@ -193,13 +232,54 @@ describe("HTTP routing & validation (e2e)", () => {
       .expect(401);
   });
 
+  describe("POST /internal/rooms", () => {
+    const TRIP = "44444444-4444-4444-8444-444444444444";
+
+    function delegationToken(userId?: string): string {
+      return new DelegationTokenService(
+        resolveAuthzOptions({ serviceName: "nexus-vacations" }),
+      ).sign("nexus-realtime", { userId });
+    }
+
+    it("401s an open whose token names no owner", async () => {
+      await request(app.getHttpServer())
+        .post("/internal/rooms")
+        .set("authorization", `Bearer ${delegationToken()}`)
+        .send({ sourceType: "trip", sourceId: TRIP, title: "Iceland" })
+        .expect(401);
+    });
+
+    it("400s a creator in the body: it only comes from the token", async () => {
+      await request(app.getHttpServer())
+        .post("/internal/rooms")
+        .set("authorization", `Bearer ${delegationToken(OTHER_USER)}`)
+        .send({ sourceType: "trip", sourceId: TRIP, createdBy: OTHER_USER })
+        .expect(400);
+    });
+
+    it("opens the room with the token's sub as its creator", async () => {
+      const open = jest
+        .spyOn(app.get(RoomsService), "openLinked")
+        .mockResolvedValue({ id: ROOM } as never);
+
+      await request(app.getHttpServer())
+        .post("/internal/rooms")
+        .set("authorization", `Bearer ${delegationToken(OTHER_USER)}`)
+        .send({ sourceType: "trip", sourceId: TRIP, title: "Iceland" })
+        .expect(201);
+
+      expect(open).toHaveBeenCalledWith("trip", TRIP, "Iceland", OTHER_USER);
+      open.mockRestore();
+    });
+  });
+
   describe("DELETE /internal/rooms", () => {
     const TRIP = "44444444-4444-4444-8444-444444444444";
 
     function delegationToken(caller = "nexus-vacations"): string {
       return new DelegationTokenService(
         resolveAuthzOptions({ serviceName: caller }),
-      ).sign();
+      ).sign("nexus-realtime");
     }
 
     it("rejects a close with no delegation token", async () => {
