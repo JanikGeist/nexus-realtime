@@ -1,5 +1,4 @@
 import {
-  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -8,8 +7,7 @@ import {
   Post,
   UseGuards,
 } from "@nestjs/common";
-import { isUUID } from "class-validator";
-import { DelegatedUserId, DelegationGuard } from "@janikgeist/nexus-authz";
+import { ServiceTokenGuard } from "@janikgeist/nexus-authz";
 import { RoomsService } from "../chat/rooms.service";
 import { OpenRoomDto } from "./dto/open-room.dto";
 import { CloseRoomDto } from "./dto/close-room.dto";
@@ -30,21 +28,22 @@ import { CloseRoomDto } from "./dto/close-room.dto";
  * asked who belongs to it.
  */
 @Controller("internal/rooms")
-@UseGuards(DelegationGuard)
+@UseGuards(ServiceTokenGuard)
 export class InternalRoomsController {
   constructor(private readonly rooms: RoomsService) {}
 
-  /** The room's creator of record is the token's `sub`: the source's owner. */
+  /**
+   * The room's creator of record is the source's owner, named by the calling
+   * service from its own records with its own token (TKT-125), not by whoever
+   * triggered the call.
+   */
   @Post()
-  open(@DelegatedUserId() createdBy: string, @Body() dto: OpenRoomDto) {
-    if (!isUUID(createdBy)) {
-      throw new BadRequestException("The token's sub is not a user id");
-    }
+  open(@Body() dto: OpenRoomDto) {
     return this.rooms.openLinked(
       dto.sourceType,
       dto.sourceId,
       dto.title ?? null,
-      createdBy,
+      dto.createdBy,
     );
   }
 

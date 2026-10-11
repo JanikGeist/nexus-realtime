@@ -8,7 +8,7 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import {
-  DelegationGuard,
+  ServiceTokenGuard,
   type DelegatedRequest,
 } from "@janikgeist/nexus-authz";
 import { RealtimeService } from "../realtime/realtime.service";
@@ -19,14 +19,14 @@ import { assertMayPublish } from "./publish-policy";
  * Service-to-service only — never routed through Traefik (there is no rule for
  * /internal/*, same as nexus-notifications and nexus-sharing). Callers reach
  * http://nexus-realtime:3000 directly on nexus-net, and are authenticated by
- * DelegationGuard's HMAC token rather than a browser session.
+ * ServiceTokenGuard's HMAC token rather than a browser session.
  *
  * This is the whole publisher-facing surface of the hub: any service that wants
  * its users to see something happen sends it here, into the topic types it owns
  * (see publish-policy).
  */
 @Controller("internal/publish")
-@UseGuards(DelegationGuard)
+@UseGuards(ServiceTokenGuard)
 export class InternalPublishController {
   constructor(private readonly realtime: RealtimeService) {}
 

@@ -1,5 +1,5 @@
 import { Injectable, Logger } from "@nestjs/common";
-import { DelegationTokenService } from "@janikgeist/nexus-authz";
+import { ServiceTokenClient } from "@janikgeist/nexus-authz";
 
 const USER_URL = process.env["USER_URL"] ?? "http://nexus-user";
 const REQUEST_TIMEOUT_MS = Number.parseInt(
@@ -15,7 +15,7 @@ interface InternalUser {
 
 /**
  * Resolves a Keycloak sub to a display name via nexus-user's internal,
- * DelegationGuard-protected lookup.
+ * ServiceTokenGuard-protected lookup.
  *
  * Needed only where a name cannot come from nexus-sharing. A group or linked
  * room's members are there because of a Share, which already carries the
@@ -32,7 +32,7 @@ export class UserClient {
   private readonly logger = new Logger(UserClient.name);
   private readonly cache = new Map<string, string | null>();
 
-  constructor(private readonly tokens: DelegationTokenService) {}
+  constructor(private readonly tokens: ServiceTokenClient) {}
 
   /** Several subs at once, in one pass, deduplicated and cached. */
   async findUsernames(subs: string[]): Promise<Map<string, string | null>> {
@@ -50,7 +50,7 @@ export class UserClient {
 
     try {
       const res = await fetch(`${USER_URL}/internal/users/${sub}`, {
-        headers: { authorization: `Bearer ${this.tokens.sign("nexus-user")}` },
+        headers: { ...(await this.tokens.authHeader("nexus-user")) },
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
       if (!res.ok) {

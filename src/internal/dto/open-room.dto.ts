@@ -13,4 +13,8 @@ export class OpenRoomDto {
   @IsString()
   @MaxLength(255)
   title?: string;
+
+  /** The source resource's owner, the room's creator of record. */
+  @IsUUID()
+  createdBy!: string;
 }
