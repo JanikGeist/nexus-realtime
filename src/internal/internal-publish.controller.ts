@@ -18,8 +18,8 @@ import { assertMayPublish } from "./publish-policy";
 /**
  * Service-to-service only — never routed through Traefik (there is no rule for
  * /internal/*, same as nexus-notifications and nexus-sharing). Callers reach
- * http://nexus-realtime:3000 directly on nexus-net, and are authenticated by
- * ServiceTokenGuard's HMAC token rather than a browser session.
+ * http://nexus-realtime:3000 directly on nexus-edge, and are authenticated by
+ * their own Keycloak token (ServiceTokenGuard) rather than a browser session.
  *
  * This is the whole publisher-facing surface of the hub: any service that wants
  * its users to see something happen sends it here, into the topic types it owns
@@ -39,7 +39,8 @@ export class InternalPublishController {
     assertMayPublish(req.delegation.caller, dto.topic);
     // The envelope goes last, so a `type` or `actorUserId` inside `data` can't
     // pass itself off as a different event or a different actor. The actor is
-    // the token's `sub`: null for events no person triggered.
+    // the user a caller exchanged a token for (its `sub`); null on the caller's
+    // own token, i.e. for events no person triggered.
     this.realtime.publish(dto.topic, {
       ...(dto.data ?? {}),
       type: dto.type,

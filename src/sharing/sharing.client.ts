@@ -171,7 +171,8 @@ export class SharingClient {
     resourceId: string,
     ownerUserId: string,
   ): Promise<void> {
-    // The owner is the token's `sub`; nexus-sharing never reads it from the body.
+    // This service names the owner of its own room, with its own token; nexus-sharing
+    // accepts that only for resource type room (mayDeclareOwner).
     await this.send("PUT", "/internal/resources/owner", {
       resourceType,
       resourceId,
