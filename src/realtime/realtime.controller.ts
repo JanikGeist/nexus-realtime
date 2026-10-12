@@ -9,9 +9,9 @@ import {
   Query,
   Req,
   Res,
-  UnprocessableEntityException,
   UseGuards,
 } from "@nestjs/common";
+import { ProblemException, problemType } from "@janikgeist/nexus-http";
 import {
   CurrentIdentity,
   ForwardedIdentityGuard,
@@ -219,9 +219,12 @@ export class RealtimeController {
       dto.topics.filter((t) => !connection.subscriptions.has(t)),
     );
     if (connection.subscriptions.size + added.size > MAX_TOPICS_PER_STREAM) {
-      throw new UnprocessableEntityException(
-        `At most ${MAX_TOPICS_PER_STREAM} topics per stream; unsubscribe some first`,
-      );
+      throw new ProblemException({
+        status: 400,
+        type: problemType("topic-limit"),
+        title: "Too many topics",
+        detail: `At most ${MAX_TOPICS_PER_STREAM} topics per stream; unsubscribe some first`,
+      });
     }
 
     const subscribed: string[] = [];

@@ -90,6 +90,7 @@ POST   /internal/rooms         { sourceType, sourceId, title?, createdBy } [serv
 DELETE /internal/rooms         { sourceType, sourceId } → 204           [service token]
 
 GET    /rooms                  your rooms, with unread, memberCount and up to 5 members
+                               { items, nextCursor }; ?cursor=&limit= (default 50, max 200)
 POST   /rooms                  open a group room
 POST   /rooms/dm               { userId } — idempotent
 GET    /rooms/:id  ·  PATCH /rooms/:id  ·  GET /rooms/:id/members
@@ -107,6 +108,17 @@ Events carry **ids and the actor, never rows** — subscribers re-fetch, which
 keeps each reader's own shaping correct without serialising a different body per
 subscriber. Presence and read receipts are the exceptions, because neither has a
 row worth fetching.
+
+## Limits
+
+One user can't exhaust the hub (TKT-128):
+
+- **10 streams per user.** An 11th closes that user's oldest stream; a tab that
+  is still open reconnects by itself.
+- **200 topics per stream.** A subscribe past that is a 400 Problem with
+  `type` `https://nexusofconstructs.de/problems/topic-limit`.
+- **1 MiB unsent per stream.** A client that stops reading has its stream
+  destroyed and resumes with `Last-Event-ID` once it reads again.
 
 ## Scaling
 

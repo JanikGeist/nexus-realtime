@@ -387,7 +387,7 @@ describe("SSE stream limits (http)", () => {
     for (const s of [...streams, newest]) s.req.destroy();
   });
 
-  it("refuses a subscribe past 200 topics with 422", async () => {
+  it("refuses a subscribe past 200 topics with a topic-limit 400", async () => {
     const { connectionId, req } = await open();
     const topics = (from: number, n: number) =>
       Array.from({ length: n }, (_, i) => `room:r${from + i}`);
@@ -408,8 +408,11 @@ describe("SSE stream limits (http)", () => {
       .post("/subscribe")
       .set(otherHeaders)
       .send({ connectionId, topics: ["room:one-more"] })
-      .expect(422);
-    expect(res.body).toMatchObject({ status: 422 });
+      .expect(400);
+    expect(res.body).toMatchObject({
+      status: 400,
+      type: "https://nexusofconstructs.de/problems/topic-limit",
+    });
     expect(registry.get(connectionId)!.subscriptions.size).toBe(200);
     req.destroy();
   });
