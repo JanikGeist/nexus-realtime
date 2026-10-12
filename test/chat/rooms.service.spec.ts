@@ -695,6 +695,31 @@ describe("RoomsService", () => {
   });
 
   describe("list", () => {
+    it("pages by last activity, with the id as tie-breaker", async () => {
+      prisma.roomMember.findMany.mockResolvedValue([]);
+      sharing.grantedTo.mockResolvedValue([]);
+      prisma.room.findMany.mockResolvedValue([
+        { id: "r-1" },
+        { id: "r-2" },
+        { id: "r-3" },
+      ] as never);
+
+      const page = await service.list("user-1", { cursor: "r-0", limit: 2 });
+
+      expect(prisma.room.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+          take: 3,
+          cursor: { id: "r-0" },
+          skip: 1,
+        }),
+      );
+      expect(page).toEqual({
+        items: [{ id: "r-1" }, { id: "r-2" }],
+        nextCursor: "r-2",
+      });
+    });
+
     it("spans DMs, group rooms, linked rooms and rooms you created", async () => {
       prisma.roomMember.findMany.mockResolvedValue([
         { roomId: "dm-1" },
@@ -715,7 +740,7 @@ describe("RoomsService", () => {
       ]);
       prisma.room.findMany.mockResolvedValue([]);
 
-      await service.list("user-1");
+      await service.list("user-1", {});
 
       const where = prisma.room.findMany.mock.calls[0]![0]!.where as {
         OR: unknown[];
@@ -732,7 +757,7 @@ describe("RoomsService", () => {
       sharing.grantedTo.mockResolvedValue([]);
       prisma.room.findMany.mockResolvedValue([]);
 
-      await service.list("user-1");
+      await service.list("user-1", {});
 
       expect(prisma.roomMember.findMany).toHaveBeenCalledWith({
         where: { userId: "user-1", room: { kind: "DM" } },

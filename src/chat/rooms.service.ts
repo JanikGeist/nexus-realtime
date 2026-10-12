@@ -7,6 +7,12 @@ import {
 } from "@nestjs/common";
 import { createHash } from "node:crypto";
 import type { Room } from "@prisma/client";
+import {
+  type Page,
+  type PageQueryDto,
+  pageArgs,
+  toPage,
+} from "../common/page.dto";
 import { PrismaService } from "../prisma/prisma.service";
 import { SharingClient } from "../sharing/sharing.client";
 import { UserClient } from "../user/user.client";
@@ -69,7 +75,7 @@ export class RoomsService {
    * share when access is taken away in nexus-sharing, so treating it as access
    * kept removed members seeing the room.
    */
-  async list(userId: string): Promise<Room[]> {
+  async list(userId: string, query: PageQueryDto): Promise<Page<Room>> {
     const [dmRows, granted] = await Promise.all([
       this.prisma.roomMember.findMany({
         where: { userId, room: { kind: "DM" } },
@@ -85,7 +91,7 @@ export class RoomsService {
 
     const linkedSources = granted.filter((g) => g.resourceType !== "room");
 
-    return this.prisma.room.findMany({
+    const rows = await this.prisma.room.findMany({
       where: {
         OR: [
           { id: { in: [...directIds, ...groupIds] } },
@@ -96,9 +102,10 @@ export class RoomsService {
           })),
         ],
       },
-      orderBy: { updatedAt: "desc" },
-      take: 200,
+      orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+      ...pageArgs(query),
     });
+    return toPage(rows, query, (r) => r);
   }
 
   async get(roomId: string, userId: string): Promise<Room> {
