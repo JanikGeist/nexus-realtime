@@ -401,4 +401,28 @@ describe("GET /rooms/:id (e2e)", () => {
     expect(res.body).toMatchObject({ id: ROOM, unread: 3, memberCount: 7 });
     expect(res.body.members).toEqual(roster.slice(0, 5));
   });
+
+  it.each([
+    ["get", "/rooms/xyz"],
+    ["patch", `/rooms/${ROOM}/messages/xyz`],
+    ["delete", `/rooms/${ROOM}/messages/xyz`],
+    ["patch", "/rooms/xyz/messages/22222222-2222-4222-8222-222222222222"],
+  ])(
+    "answers %s %s with a 404 before any lookup (no inline pattern under Express 5)",
+    async (method, path) => {
+      rooms.get.mockClear();
+      messages.update.mockClear();
+      messages.remove.mockClear();
+      const res = await request(app.getHttpServer())
+        [method as "get"](path)
+        .set(IDENTITY)
+        .send(method === "patch" ? { body: "edited" } : undefined)
+        .expect(404)
+        .expect("Content-Type", /^application\/problem\+json/);
+      expect(res.body).toMatchObject({ status: 404, title: "Not Found" });
+      expect(rooms.get).not.toHaveBeenCalled();
+      expect(messages.update).not.toHaveBeenCalled();
+      expect(messages.remove).not.toHaveBeenCalled();
+    },
+  );
 });
