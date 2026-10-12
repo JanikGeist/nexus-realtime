@@ -18,6 +18,9 @@ import { TopicAuthorizer } from "./topic-authorizer";
 /** How often stale presences are reaped. A third of the TTL. */
 const SWEEP_INTERVAL_MS = 15_000;
 
+/** Topics one stream may hold (TKT-128); each costs a listener and a presence. */
+export const MAX_TOPICS_PER_STREAM = 200;
+
 /**
  * The one place a publish becomes a delivery.
  *
@@ -75,9 +78,17 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
    */
   async subscribe(connection: Connection, topic: Topic): Promise<boolean> {
     if (connection.subscriptions.has(topic)) return true;
+    if (connection.subscriptions.size >= MAX_TOPICS_PER_STREAM) return false;
 
     const allowed = await this.authorizer.mayRead(topic, connection.userId);
     if (!allowed) return false;
+    // Everything may have moved while the check was out. A stream that closed
+    // meanwhile was already torn down, so a listener and presence attached now
+    // would never be removed; a parallel call may have subscribed this topic
+    // or filled the stream.
+    if (connection.isClosed()) return false;
+    if (connection.subscriptions.has(topic)) return true;
+    if (connection.subscriptions.size >= MAX_TOPICS_PER_STREAM) return false;
 
     const unsubscribe = this.bus.subscribe(topic, (event) => {
       const { __id, ...rest } = event as RealtimeEvent & { __id?: number };
