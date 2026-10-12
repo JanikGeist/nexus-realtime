@@ -1,6 +1,14 @@
 # nexus-realtime
 
 The platform's live-update hub, with chat as its first tenant.
+NestJS + Prisma (MySQL), served behind Traefik at `/api/realtime` and
+`/api/chat`.
+
+Part of [Nexus of Constructs](https://nexusofconstructs.de), a set of
+independent services behind one sign-in. Infrastructure (Traefik, Keycloak,
+MySQL, RabbitMQ, networks) comes from
+[nexus-infra](https://github.com/JanikGeist/nexus-infra), the shared libraries
+from [nexus-packages](https://github.com/JanikGeist/nexus-packages).
 
 Two things live here, and the separation is the point:
 
@@ -16,8 +24,8 @@ works, not the reason it exists.
 ## Why SSE rather than WebSockets
 
 The platform has exactly one auth gate: Traefik `forwardAuth` → oauth2-proxy →
-`X-Auth-Request-*` headers. SSE crosses that gate on every connect *and every
-reconnect*. A WebSocket crosses it once, at the handshake, and is an opaque byte
+`X-Auth-Request-*` headers. SSE crosses that gate on every connect _and every
+reconnect_. A WebSocket crosses it once, at the handshake, and is an opaque byte
 stream afterwards.
 
 That difference decides three things:
@@ -49,11 +57,11 @@ unsubscribable by anyone, which is the safe default rather than an oversight.
 
 Chat has two authorities, by room kind:
 
-| Kind | Membership lives in | Why |
-|---|---|---|
-| `DM` | this service | A fixed pair has no invites, no roles, nothing to revoke |
-| `GROUP` | nexus-sharing, `room` | Members with `permGrant` can invite others |
-| `LINKED` | nexus-sharing, the source resource | The room's roster *is* the trip's roster |
+| Kind     | Membership lives in                | Why                                                      |
+| -------- | ---------------------------------- | -------------------------------------------------------- |
+| `DM`     | this service                       | A fixed pair has no invites, no roles, nothing to revoke |
+| `GROUP`  | nexus-sharing, `room`              | Members with `permGrant` can invite others               |
+| `LINKED` | nexus-sharing, the source resource | The room's roster _is_ the trip's roster                 |
 
 A `LINKED` room stores `sourceType`/`sourceId` and copies nothing. Removing
 someone from the trip removes them from its chat, with no sync step and no
@@ -128,10 +136,58 @@ implementation, bound in `RealtimeModule` — that binding is the line a
 Redis-backed deployment changes, and the fan-out is the piece that has to cross
 the process boundary first.
 
-## Commands
+## Run locally
+
+Start [nexus-infra](https://github.com/JanikGeist/nexus-infra) first (see its
+README): it creates the Docker networks, MySQL with this service's database,
+RabbitMQ and Keycloak. Then:
 
 ```bash
-npm run lint:check && npm run typecheck && npm run format:check && npm test
-npm run start:dev
-npm run prisma:migrate:dev
+cp .env.example .env    # passwords from the nexus-infra .env
+make -C ../nexus-infra keycloak-service-secret SERVICE=nexus-realtime   # → OIDC_CLIENT_SECRET in .env
+docker compose build    # needs ~/.npm-token, see below
+docker compose run --rm --no-deps nexus-realtime npx prisma migrate deploy   # the container doesn't migrate on start
+docker compose up -d
+curl http://nexus.localhost/api/realtime/health
 ```
+
+The `@janikgeist/*` packages are installed from GitHub Packages, which needs a
+token even for reading: a classic personal access token with only
+`read:packages`, in `~/.npm-token` for the Docker build and in
+`NODE_AUTH_TOKEN` for `npm ci`.
+
+## Tests
+
+```bash
+npm ci
+npm run lint:check && npm run typecheck && npm run format:check && npm test
+```
+
+The same checks run in CI on every pull request. The tests need no database or
+broker.
+
+`npm run start:dev` runs the service outside Docker, `npm run prisma:migrate:dev`
+creates a migration.
+
+## Configuration
+
+Environment variables (see `.env.example`):
+
+| Variable                            | Purpose                                                                              |
+| ----------------------------------- | ------------------------------------------------------------------------------------ |
+| `PORT`                              | HTTP port (default `3000`)                                                           |
+| `DATABASE_URL`                      | MySQL connection string for the `nexus_realtime` schema                              |
+| `OIDC_ISSUER`                       | Keycloak realm issuer the access tokens carry                                        |
+| `OIDC_JWKS_URL`                     | Where the realm's signing keys are fetched (in-network)                              |
+| `OIDC_CLIENT_SECRET`                | This service's Keycloak client secret, for its calls to nexus-sharing and nexus-user |
+| `ALLOWED_CALLERS`                   | Services allowed to publish and to open rooms; empty denies all                      |
+| `SHARING_URL`, `SHARING_TIMEOUT_MS` | nexus-sharing, the membership source for group and linked rooms                      |
+| `USER_URL`, `USER_TIMEOUT_MS`       | nexus-user, for display names and avatars                                            |
+| `AMQP_URL`                          | RabbitMQ connection as broker user `realtime`                                        |
+
+## License
+
+[Apache License 2.0](LICENSE), see also [NOTICE](NOTICE). Provided as is,
+without support. Contributions are not accepted
+([CONTRIBUTING.md](CONTRIBUTING.md)); security issues go through
+[SECURITY.md](SECURITY.md).
