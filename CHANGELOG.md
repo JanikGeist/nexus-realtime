@@ -1,0 +1,94 @@
+# Changelog
+
+All notable changes to this project are documented here. The format is based on
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Published under the Apache License 2.0, with NOTICE, SECURITY.md, CONTRIBUTING.md, a README and this changelog
+- At most 10 streams per user (an 11th closes the oldest) and 200 topics per stream; a stream with more than 1 MiB unsent is closed
+
+### Changed
+
+- **Breaking:** the chat room list is a `{ items, nextCursor }` page (default 50, at most 200)
+- Calls to other services use Keycloak service-account tokens with one audience per target, instead of a shared HMAC secret; the room creator is named in the request body
+- NestJS 11 on Express 5
+- The container runs as a non-root user with tini, a healthcheck and no capabilities; migrations run once as a one-off container, not on start
+- Joins `nexus-edge` and its own backend network instead of the flat `nexus-net`
+- CI runs the shared workflows from nexus-packages, with a blocking dependency audit
+
+### Fixed
+
+- Open SSE streams end on shutdown
+- A malformed room or message id is a 404
+- Exceeding the topic limit is a 400 `topic-limit` problem
+
+### Security
+
+- Every user request is authenticated by verifying the Keycloak access token Traefik passes on (`X-Auth-Request-Access-Token`) against the realm's keys, instead of trusting the forwarded headers
+
+## [1.4.1] - 2026-10-09
+
+### Fixed
+
+- Removed members lose rooms; internal publish limited per caller
+- 'can invite' edits the member's share instead of re-granting it
+
+## [1.4.0] - 2026-10-08
+
+### Added
+
+- Make a linked room usable as a trip's chat
+
+### Fixed
+
+- Register a group room's owner with nexus-sharing
+
+## [1.3.0] - 2026-10-08
+
+### Added
+
+- RFC 9457 Problem Details for every error
+
+### Changed
+
+- Lint, format and tsconfig from the shared preset
+
+## [1.2.0] - 2026-10-06
+
+### Added
+
+- Mcp-approvals topic for the live approval banner
+
+## [1.1.0] - 2026-10-01
+
+### Added
+
+- Send chat notifications through the RabbitMQ outbox
+- Drop revoked members from open streams immediately
+- Clean up a deleted user's data on user.user.deleted
+
+## [1.0.1] - 2026-09-29
+
+### Changed
+
+- Use @janikgeist/nexus-authz
+
+## [1.0.0] - 2026-08-24
+
+### Added
+
+- Initial release
+- Platform live-update hub, with chat as its first tenant
+
+[Unreleased]: https://github.com/JanikGeist/nexus-realtime/compare/v1.4.1...HEAD
+[1.4.1]: https://github.com/JanikGeist/nexus-realtime/compare/v1.4.0...v1.4.1
+[1.4.0]: https://github.com/JanikGeist/nexus-realtime/compare/v1.3.0...v1.4.0
+[1.3.0]: https://github.com/JanikGeist/nexus-realtime/compare/v1.2.0...v1.3.0
+[1.2.0]: https://github.com/JanikGeist/nexus-realtime/compare/v1.1.0...v1.2.0
+[1.1.0]: https://github.com/JanikGeist/nexus-realtime/compare/v1.0.1...v1.1.0
+[1.0.1]: https://github.com/JanikGeist/nexus-realtime/compare/v1.0.0...v1.0.1
+[1.0.0]: https://github.com/JanikGeist/nexus-realtime/releases/tag/v1.0.0
