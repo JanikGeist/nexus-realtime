@@ -13,18 +13,27 @@ import { SharingClient } from "../src/sharing/sharing.client";
 import { RoomsService } from "../src/chat/rooms.service";
 import { MessagesService } from "../src/chat/messages.service";
 import { RealtimeService } from "../src/realtime/realtime.service";
+import { OIDC_CONFIG } from "@janikgeist/nexus-authz";
+import { createTestOidc, type TestOidc } from "@janikgeist/nexus-authz/testing";
 
 const USER = "11111111-1111-1111-1111-111111111111";
 // Real v4 shapes: class-validator checks the version and variant nibbles, so
 // a run of repeated digits is rejected before any handler sees it.
 const ROOM = "22222222-2222-4222-8222-222222222222";
 const OTHER_USER = "33333333-3333-4333-8333-333333333333";
-const IDENTITY = {
-  "x-auth-request-user": USER,
-  "x-auth-request-email": "u@example.com",
-  "x-auth-request-preferred-username": "u",
-  "x-auth-request-groups": "[]",
-};
+let IDENTITY: Record<string, string>;
+let oidc: TestOidc;
+
+// Signed by a local test issuer, verified for real by the guard (TKT-126).
+beforeAll(async () => {
+  oidc = await createTestOidc();
+  IDENTITY = await oidc.headers({
+    userId: USER,
+    email: "u@example.com",
+    username: "u",
+    roles: ["ROLE_USER"],
+  });
+});
 
 describe("HTTP routing & validation (e2e)", () => {
   let app: INestApplication;
@@ -39,6 +48,8 @@ describe("HTTP routing & validation (e2e)", () => {
       .useValue(prisma)
       .overrideProvider(SharingClient)
       .useValue(sharing)
+      .overrideProvider(OIDC_CONFIG)
+      .useValue(oidc.config)
       .compile();
 
     app = moduleRef.createNestApplication();
@@ -66,7 +77,7 @@ describe("HTTP routing & validation (e2e)", () => {
       type: "about:blank",
       title: "Unauthorized",
       status: 401,
-      detail: "Missing identity headers",
+      detail: "Missing access token",
       instance: "/api/realtime/stream",
     });
   });
@@ -138,10 +149,10 @@ describe("HTTP routing & validation (e2e)", () => {
   });
 
   describe("POST /internal/publish", () => {
-    function tokenFor(caller: string): string {
+    function tokenFor(caller: string, userId?: string): string {
       return new DelegationTokenService(
         resolveAuthzOptions({ serviceName: caller }),
-      ).sign();
+      ).sign("nexus-realtime", { userId });
     }
 
     it("lets a caller publish into its own topic type, with the envelope winning over data", async () => {
@@ -169,6 +180,45 @@ describe("HTTP routing & validation (e2e)", () => {
       publish.mockRestore();
     });
 
+    it("takes the actor from the token's sub", async () => {
+      const publish = jest.spyOn(app.get(RealtimeService), "publish");
+
+      await request(app.getHttpServer())
+        .post("/internal/publish")
+        .set("authorization", `Bearer ${tokenFor("nexus-mcp", USER)}`)
+        .send({ topic: `mcp-approvals:${USER}`, type: "approval.created" })
+        .expect(202);
+
+      expect(publish).toHaveBeenCalledWith(`mcp-approvals:${USER}`, {
+        type: "approval.created",
+        actorUserId: USER,
+      });
+      publish.mockRestore();
+    });
+
+    it("400s an actor in the body: it only comes from the token", async () => {
+      await request(app.getHttpServer())
+        .post("/internal/publish")
+        .set("authorization", `Bearer ${tokenFor("nexus-mcp")}`)
+        .send({
+          topic: `mcp-approvals:${USER}`,
+          type: "approval.created",
+          actorUserId: OTHER_USER,
+        })
+        .expect(400);
+    });
+
+    it("401s a token addressed to another service", async () => {
+      const token = new DelegationTokenService(
+        resolveAuthzOptions({ serviceName: "nexus-mcp" }),
+      ).sign("nexus-sharing");
+      await request(app.getHttpServer())
+        .post("/internal/publish")
+        .set("authorization", `Bearer ${token}`)
+        .send({ topic: `mcp-approvals:${USER}`, type: "approval.created" })
+        .expect(401);
+    });
+
     it("403s a caller publishing outside its topic types", async () => {
       await request(app.getHttpServer())
         .post("/internal/publish")
@@ -193,13 +243,54 @@ describe("HTTP routing & validation (e2e)", () => {
       .expect(401);
   });
 
+  describe("POST /internal/rooms", () => {
+    const TRIP = "44444444-4444-4444-8444-444444444444";
+
+    function delegationToken(userId?: string): string {
+      return new DelegationTokenService(
+        resolveAuthzOptions({ serviceName: "nexus-vacations" }),
+      ).sign("nexus-realtime", { userId });
+    }
+
+    it("401s an open whose token names no owner", async () => {
+      await request(app.getHttpServer())
+        .post("/internal/rooms")
+        .set("authorization", `Bearer ${delegationToken()}`)
+        .send({ sourceType: "trip", sourceId: TRIP, title: "Iceland" })
+        .expect(401);
+    });
+
+    it("400s a creator in the body: it only comes from the token", async () => {
+      await request(app.getHttpServer())
+        .post("/internal/rooms")
+        .set("authorization", `Bearer ${delegationToken(OTHER_USER)}`)
+        .send({ sourceType: "trip", sourceId: TRIP, createdBy: OTHER_USER })
+        .expect(400);
+    });
+
+    it("opens the room with the token's sub as its creator", async () => {
+      const open = jest
+        .spyOn(app.get(RoomsService), "openLinked")
+        .mockResolvedValue({ id: ROOM } as never);
+
+      await request(app.getHttpServer())
+        .post("/internal/rooms")
+        .set("authorization", `Bearer ${delegationToken(OTHER_USER)}`)
+        .send({ sourceType: "trip", sourceId: TRIP, title: "Iceland" })
+        .expect(201);
+
+      expect(open).toHaveBeenCalledWith("trip", TRIP, "Iceland", OTHER_USER);
+      open.mockRestore();
+    });
+  });
+
   describe("DELETE /internal/rooms", () => {
     const TRIP = "44444444-4444-4444-8444-444444444444";
 
     function delegationToken(caller = "nexus-vacations"): string {
       return new DelegationTokenService(
         resolveAuthzOptions({ serviceName: caller }),
-      ).sign();
+      ).sign("nexus-realtime");
     }
 
     it("rejects a close with no delegation token", async () => {
@@ -282,6 +373,8 @@ describe("GET /rooms/:id (e2e)", () => {
       .useValue(rooms)
       .overrideProvider(MessagesService)
       .useValue(messages)
+      .overrideProvider(OIDC_CONFIG)
+      .useValue(oidc.config)
       .compile();
 
     app = moduleRef.createNestApplication();

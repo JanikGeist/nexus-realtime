@@ -171,23 +171,26 @@ export class SharingClient {
     resourceId: string,
     ownerUserId: string,
   ): Promise<void> {
-    await this.send("PUT", "/internal/resources/owner", {
-      resourceType,
-      resourceId,
+    // The owner is the token's `sub`; nexus-sharing never reads it from the body.
+    await this.send(
+      "PUT",
+      "/internal/resources/owner",
+      { resourceType, resourceId },
       ownerUserId,
-    });
+    );
   }
 
   private async send(
     method: "POST" | "PUT" | "PATCH" | "DELETE",
     path: string,
     body: unknown,
+    userId?: string,
   ): Promise<void> {
     const res = await fetch(`${SHARING_URL}${path}`, {
       method,
       headers: {
         "content-type": "application/json",
-        authorization: `Bearer ${this.tokens.sign()}`,
+        authorization: `Bearer ${this.tokens.sign("nexus-sharing", { userId })}`,
       },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -222,7 +225,7 @@ export class SharingClient {
 
   private async get<T>(path: string): Promise<T> {
     const res = await fetch(`${SHARING_URL}${path}`, {
-      headers: { authorization: `Bearer ${this.tokens.sign()}` },
+      headers: { authorization: `Bearer ${this.tokens.sign("nexus-sharing")}` },
       // Bound the call so a slow or stuck nexus-sharing cannot stall a message
       // send behind it.
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),

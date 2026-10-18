@@ -19,15 +19,6 @@ export class PublishDto {
   type!: string;
 
   /**
-   * Who caused it, so a client can suppress the echo of its own action. Null
-   * for events no person triggered.
-   */
-  @IsOptional()
-  @IsString()
-  @MaxLength(36)
-  actorUserId?: string;
-
-  /**
    * Ids, not rows. Subscribers re-fetch, which keeps whatever per-viewer shaping
    * the publisher's own read endpoints do correct without this hub having to
    * understand any of it.

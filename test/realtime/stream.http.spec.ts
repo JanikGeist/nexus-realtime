@@ -9,14 +9,23 @@ import { PrismaService } from "../../src/prisma/prisma.service";
 import { SharingClient } from "../../src/sharing/sharing.client";
 import { RealtimeService } from "../../src/realtime/realtime.service";
 import { ReplayBuffer } from "../../src/realtime/replay.buffer";
+import { OIDC_CONFIG } from "@janikgeist/nexus-authz";
+import { createTestOidc, type TestOidc } from "@janikgeist/nexus-authz/testing";
 
 const USER = "11111111-1111-1111-1111-111111111111";
-const IDENTITY = {
-  "x-auth-request-user": USER,
-  "x-auth-request-email": "u@example.com",
-  "x-auth-request-preferred-username": "ann",
-  "x-auth-request-groups": "[]",
-};
+let IDENTITY: Record<string, string>;
+let oidc: TestOidc;
+
+// Signed by a local test issuer, verified for real by the guard (TKT-126).
+beforeAll(async () => {
+  oidc = await createTestOidc();
+  IDENTITY = await oidc.headers({
+    userId: USER,
+    email: "u@example.com",
+    username: "ann",
+    roles: ["ROLE_USER"],
+  });
+});
 
 /** Opens the stream and resolves once `read` says it has seen enough. */
 function openStream(
@@ -78,6 +87,8 @@ describe("SSE stream (http)", () => {
       .useValue(prisma)
       .overrideProvider(SharingClient)
       .useValue(sharing)
+      .overrideProvider(OIDC_CONFIG)
+      .useValue(oidc.config)
       .compile();
 
     app = moduleRef.createNestApplication();
@@ -283,6 +294,8 @@ describe("SSE stream on shutdown (http)", () => {
       .useValue(mockDeep<PrismaService>())
       .overrideProvider(SharingClient)
       .useValue(mockDeep<SharingClient>())
+      .overrideProvider(OIDC_CONFIG)
+      .useValue(oidc.config)
       .compile();
     const app = moduleRef.createNestApplication();
     configureApp(app);
