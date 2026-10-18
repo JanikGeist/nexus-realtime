@@ -90,7 +90,12 @@ describe("HTTP routing & validation (e2e)", () => {
     await request(app.getHttpServer())
       .get("/rooms")
       .set(IDENTITY)
-      .expect(200, []);
+      .expect(200, { items: [], nextCursor: null });
+    await request(app.getHttpServer())
+      .get("/rooms")
+      .query({ limit: 201 })
+      .set(IDENTITY)
+      .expect(400);
   });
 
   it("routes /rooms/dm to the DM handler, not the :id route", async () => {

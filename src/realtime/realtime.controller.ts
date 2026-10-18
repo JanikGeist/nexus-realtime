@@ -11,6 +11,7 @@ import {
   Res,
   UseGuards,
 } from "@nestjs/common";
+import { ProblemException, problemType } from "@janikgeist/nexus-http";
 import {
   CurrentIdentity,
   ForwardedIdentityGuard,
@@ -20,7 +21,7 @@ import { randomUUID } from "node:crypto";
 import type { Request, Response } from "express";
 import { ConnectionRegistry, type Connection } from "./connection.registry";
 import { ReplayBuffer } from "./replay.buffer";
-import { RealtimeService } from "./realtime.service";
+import { MAX_TOPICS_PER_STREAM, RealtimeService } from "./realtime.service";
 import { SubscribeDto } from "./dto/subscribe.dto";
 import { toPresenceView, UpdatePresenceDto } from "./dto/presence.dto";
 
@@ -36,6 +37,20 @@ const REAUTHORIZE_MS = 300_000;
 
 /** Told to the client so the heartbeat interval lives in one place: here. */
 const HEARTBEAT_HINT_MS = 20_000;
+
+/**
+ * Open streams per user (TKT-128). One more closes that user's oldest: a tab
+ * that is still open reconnects on its own, while a laptop waking from sleep
+ * with stale streams can't lock its user out.
+ */
+const MAX_STREAMS_PER_USER = 10;
+
+/**
+ * Unsent bytes a stream may queue (TKT-128). A client that stops reading would
+ * otherwise make Node buffer every frame for it; past this the stream is cut,
+ * and the client resumes with Last-Event-ID once it reads again.
+ */
+const MAX_BUFFERED_BYTES = 1024 * 1024;
 
 /**
  * The platform's live channel: one stream per browser tab, carrying every topic
@@ -76,36 +91,49 @@ export class RealtimeController {
     const connectionId = randomUUID();
     let closed = false;
 
+    /** Writes unless the client has stopped reading; then cuts the stream. */
+    const send = (frame: string): boolean => {
+      if (closed) return false;
+      if (res.writableLength > MAX_BUFFERED_BYTES) {
+        this.logger.warn(
+          `Closing a stream of ${identity.userId}: ${res.writableLength} bytes unread`,
+        );
+        // destroy, not end: end would wait to flush what the client won't read.
+        teardown(true);
+        return false;
+      }
+      res.write(frame);
+      return true;
+    };
+
     const connection: Connection = {
       id: connectionId,
       userId: identity.userId,
       username: identity.username || identity.userId,
       subscriptions: new Map(),
-      write: (id, event, data) => {
-        if (closed) return false;
-        // A frame with no id would reset the client's Last-Event-ID cursor to
-        // empty, so unsequenced frames (presence, revoked) deliberately omit
-        // the id line rather than send a zero.
-        const idLine = id > 0 ? `id: ${id}\n` : "";
-        res.write(
-          `${idLine}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`,
-        );
-        return true;
-      },
+      // A frame with no id would reset the client's Last-Event-ID cursor to
+      // empty, so unsequenced frames (presence, revoked) deliberately omit the
+      // id line rather than send a zero.
+      write: (id, event, data) =>
+        send(
+          `${id > 0 ? `id: ${id}\n` : ""}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`,
+        ),
       close: () => teardown(),
+      isClosed: () => closed,
     };
 
-    const teardown = (): void => {
+    const teardown = (destroy = false): void => {
       if (closed) return;
       closed = true;
       clearInterval(keepalive);
       clearInterval(reauthorize);
       this.realtime.disconnect(connectionId);
-      res.end();
+      if (destroy) res.destroy();
+      else res.end();
     };
 
     const keepalive = setInterval(() => {
-      res.write(": keepalive\n\n");
+      send(": keepalive\n\n");
     }, KEEPALIVE_MS);
 
     const reauthorize = setInterval(() => {
@@ -115,7 +143,9 @@ export class RealtimeController {
     }, REAUTHORIZE_MS);
 
     this.connections.add(connection);
-    req.on("close", teardown);
+    req.on("close", () => teardown());
+    const streams = this.connections.forUser(identity.userId);
+    for (const old of streams.slice(0, -MAX_STREAMS_PER_USER)) old.close();
 
     res.write(`retry: 3000\n\n`);
     // The client cannot subscribe or heartbeat until it knows its connection id,
@@ -185,6 +215,17 @@ export class RealtimeController {
     @Body() dto: SubscribeDto,
   ): Promise<{ subscribed: string[]; denied: string[] }> {
     const connection = this.requireConnection(dto.connectionId, identity);
+    const added = new Set(
+      dto.topics.filter((t) => !connection.subscriptions.has(t)),
+    );
+    if (connection.subscriptions.size + added.size > MAX_TOPICS_PER_STREAM) {
+      throw new ProblemException({
+        status: 400,
+        type: problemType("topic-limit"),
+        title: "Too many topics",
+        detail: `At most ${MAX_TOPICS_PER_STREAM} topics per stream; unsubscribe some first`,
+      });
+    }
 
     const subscribed: string[] = [];
     const denied: string[] = [];

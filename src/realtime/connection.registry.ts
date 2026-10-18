@@ -12,6 +12,8 @@ export interface Connection {
   write: (id: number, event: string, data: unknown) => boolean;
   /** Ends the response, so the client reconnects. */
   close: () => void;
+  /** True once the response has ended, for whatever reason. */
+  isClosed: () => boolean;
 }
 
 /**
@@ -55,7 +57,7 @@ export class ConnectionRegistry {
     for (const connection of [...this.connections.values()]) connection.close();
   }
 
-  /** Every connection this user has open, across tabs. */
+  /** Every connection this user has open, across tabs, oldest first. */
   forUser(userId: string): Connection[] {
     return [...this.connections.values()].filter((c) => c.userId === userId);
   }

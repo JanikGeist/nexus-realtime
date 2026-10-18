@@ -17,6 +17,7 @@ import {
   ForwardedIdentityGuard,
   type Identity,
 } from "@janikgeist/nexus-authz";
+import { PageQueryDto } from "../common/page.dto";
 import { RoomsService } from "./rooms.service";
 import { MessagesService } from "./messages.service";
 import { CreateRoomDto } from "./dto/create-room.dto";
@@ -79,9 +80,15 @@ export class ChatController {
   }
 
   @Get()
-  async list(@CurrentIdentity() identity: Identity) {
-    const rooms = await this.rooms.list(identity.userId);
-    return this.decorate(rooms, identity.userId);
+  async list(
+    @CurrentIdentity() identity: Identity,
+    @Query() query: PageQueryDto,
+  ) {
+    const page = await this.rooms.list(identity.userId, query);
+    return {
+      items: await this.decorate(page.items, identity.userId),
+      nextCursor: page.nextCursor,
+    };
   }
 
   @Post()

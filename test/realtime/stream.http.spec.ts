@@ -2,6 +2,7 @@ import type { INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { mockDeep, type DeepMockProxy } from "jest-mock-extended";
 import * as http from "node:http";
+import request = require("supertest");
 import type { AddressInfo } from "node:net";
 import { AppModule } from "../../src/app.module";
 import { configureApp } from "../../src/app.setup";
@@ -9,6 +10,7 @@ import { PrismaService } from "../../src/prisma/prisma.service";
 import { SharingClient } from "../../src/sharing/sharing.client";
 import { RealtimeService } from "../../src/realtime/realtime.service";
 import { ReplayBuffer } from "../../src/realtime/replay.buffer";
+import { ConnectionRegistry } from "../../src/realtime/connection.registry";
 import { OIDC_CONFIG } from "@janikgeist/nexus-authz";
 import { createTestOidc, type TestOidc } from "@janikgeist/nexus-authz/testing";
 
@@ -284,6 +286,159 @@ describe("SSE stream (http)", () => {
     expect(members).toEqual([
       expect.objectContaining({ userId: USER, username: "ann" }),
     ]);
+  });
+});
+
+describe("SSE stream limits (http)", () => {
+  let app: INestApplication;
+  let server: http.Server;
+  let port: number;
+  let registry: ConnectionRegistry;
+  const OTHER = "22222222-2222-4222-8222-222222222222";
+  let otherHeaders: Record<string, string>;
+
+  /** Opens a stream as OTHER; resolves with its connection id and response. */
+  function open(): Promise<{
+    connectionId: string;
+    res: http.IncomingMessage;
+    req: http.ClientRequest;
+  }> {
+    return new Promise((resolve, reject) => {
+      const req = http.request(
+        { port, path: "/stream", headers: otherHeaders },
+        (res) => {
+          let body = "";
+          res.setEncoding("utf8");
+          const onData = (chunk: string) => {
+            body += chunk;
+            const ready = frames(body).find((f) => f.event === "ready");
+            if (!ready) return;
+            res.off("data", onData);
+            resolve({
+              connectionId: ready.data["connectionId"] as string,
+              res,
+              req,
+            });
+          };
+          res.on("data", onData);
+        },
+      );
+      req.on("error", (err) => {
+        if ((err as NodeJS.ErrnoException).code !== "ECONNRESET") reject(err);
+      });
+      req.end();
+    });
+  }
+
+  beforeAll(async () => {
+    otherHeaders = await oidc.headers({
+      userId: OTHER,
+      email: "o@example.com",
+      username: "otto",
+      roles: ["ROLE_USER"],
+    });
+    const prisma = mockDeep<PrismaService>();
+    const sharing = mockDeep<SharingClient>();
+    prisma.room.findUnique.mockImplementation(((args: {
+      where: { id: string };
+    }) => Promise.resolve({ id: args.where.id, kind: "GROUP" })) as never);
+    sharing.check.mockResolvedValue({
+      member: true,
+      owner: true,
+      permWrite: true,
+      permGrant: true,
+    });
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(PrismaService)
+      .useValue(prisma)
+      .overrideProvider(SharingClient)
+      .useValue(sharing)
+      .overrideProvider(OIDC_CONFIG)
+      .useValue(oidc.config)
+      .compile();
+    app = moduleRef.createNestApplication();
+    configureApp(app);
+    await app.init();
+    server = app.getHttpServer() as http.Server;
+    await new Promise<void>((resolve) => server.listen(0, resolve));
+    port = (server.address() as AddressInfo).port;
+    registry = app.get(ConnectionRegistry);
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it("closes a user's oldest stream when an 11th opens", async () => {
+    const streams: Awaited<ReturnType<typeof open>>[] = [];
+    for (let i = 0; i < 10; i++) streams.push(await open());
+    const oldestEnded = new Promise<void>((resolve) => {
+      streams[0]!.res.on("end", resolve);
+      streams[0]!.res.resume();
+    });
+
+    const newest = await open();
+    await oldestEnded;
+
+    const open10 = registry.forUser(OTHER).map((c) => c.id);
+    expect(open10).toHaveLength(10);
+    expect(open10).not.toContain(streams[0]!.connectionId);
+    expect(open10).toContain(newest.connectionId);
+    for (const s of [...streams, newest]) s.req.destroy();
+  });
+
+  it("refuses a subscribe past 200 topics with a topic-limit 400", async () => {
+    const { connectionId, req } = await open();
+    const topics = (from: number, n: number) =>
+      Array.from({ length: n }, (_, i) => `room:r${from + i}`);
+    for (let batch = 0; batch < 4; batch++) {
+      await request(server)
+        .post("/subscribe")
+        .set(otherHeaders)
+        .send({ connectionId, topics: topics(batch * 50, 50) })
+        .expect(201);
+    }
+    // Topics it already holds still count as fine.
+    await request(server)
+      .post("/subscribe")
+      .set(otherHeaders)
+      .send({ connectionId, topics: topics(0, 10) })
+      .expect(201);
+    const res = await request(server)
+      .post("/subscribe")
+      .set(otherHeaders)
+      .send({ connectionId, topics: ["room:one-more"] })
+      .expect(400);
+    expect(res.body).toMatchObject({
+      status: 400,
+      type: "https://nexusofconstructs.de/problems/topic-limit",
+    });
+    expect(registry.get(connectionId)!.subscriptions.size).toBe(200);
+    req.destroy();
+  });
+
+  it("cuts a stream whose client stops reading", async () => {
+    const { connectionId, res, req } = await open();
+    await request(server)
+      .post("/subscribe")
+      .set(otherHeaders)
+      .send({ connectionId, topics: ["room:flood"] })
+      .expect(201);
+    res.pause();
+
+    const realtime = app.get(RealtimeService);
+    const blob = "x".repeat(64 * 1024);
+    for (let i = 0; i < 200 && registry.get(connectionId); i++) {
+      realtime.publish("room:flood", {
+        type: "flood",
+        actorUserId: null,
+        blob,
+      });
+      await new Promise((r) => setImmediate(r));
+    }
+
+    expect(registry.get(connectionId)).toBeUndefined();
+    req.destroy();
   });
 });
 

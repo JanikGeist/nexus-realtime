@@ -17,6 +17,7 @@ function makeConnection(id = "conn-1", userId = "user-1"): Connection {
     subscriptions: new Map(),
     write: jest.fn().mockReturnValue(true),
     close: jest.fn(),
+    isClosed: jest.fn().mockReturnValue(false),
   };
 }
 
@@ -121,6 +122,57 @@ describe("RealtimeService", () => {
         (c) => c[1],
       );
       expect(events).toContain("presence");
+    });
+  });
+
+  describe("subscribe limits and races (TKT-128)", () => {
+    it("refuses a 201st topic without asking the authorizer", async () => {
+      const connection = makeConnection();
+      connections.add(connection);
+      for (let i = 0; i < 200; i++)
+        await expect(service.subscribe(connection, `room:${i}`)).resolves.toBe(
+          true,
+        );
+      authorizer.mayRead.mockClear();
+
+      await expect(service.subscribe(connection, "room:x")).resolves.toBe(
+        false,
+      );
+      expect(authorizer.mayRead).not.toHaveBeenCalled();
+      // A topic it already holds is still fine.
+      await expect(service.subscribe(connection, "room:0")).resolves.toBe(true);
+    });
+
+    it("attaches nothing to a stream that closed during the check", async () => {
+      const connection = makeConnection();
+      connections.add(connection);
+      let allow!: (v: boolean) => void;
+      authorizer.mayRead.mockReturnValue(
+        new Promise<boolean>((r) => (allow = r)),
+      );
+
+      const pending = service.subscribe(connection, "room:1");
+      service.disconnect(connection.id);
+      (connection.isClosed as jest.Mock).mockReturnValue(true);
+      allow(true);
+
+      await expect(pending).resolves.toBe(false);
+      expect(connection.subscriptions.size).toBe(0);
+      expect(presence.snapshot("room:1")).toEqual([]);
+    });
+
+    it("subscribes a topic once when two calls race", async () => {
+      const connection = makeConnection();
+      connections.add(connection);
+      const both = await Promise.all([
+        service.subscribe(connection, "room:1"),
+        service.subscribe(connection, "room:1"),
+      ]);
+      expect(both).toEqual([true, true]);
+      (connection.write as jest.Mock).mockClear();
+
+      service.publish("room:1", { type: "x", actorUserId: null });
+      expect(connection.write).toHaveBeenCalledTimes(1);
     });
   });
 
