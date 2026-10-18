@@ -1,9 +1,10 @@
 import { HttpException } from "@nestjs/common";
-import type { DelegationTokenService } from "@janikgeist/nexus-authz";
+import type { ServiceTokenClient } from "@janikgeist/nexus-authz";
+import { fakeServiceTokens } from "@janikgeist/nexus-authz/testing";
 import { SharingClient } from "../../src/sharing/sharing.client";
 
 describe("SharingClient errors", () => {
-  const tokens = { sign: () => "token" } as unknown as DelegationTokenService;
+  const tokens: ServiceTokenClient = fakeServiceTokens();
   let client: SharingClient;
   let fetchMock: jest.SpyInstance;
 
@@ -88,8 +89,7 @@ describe("SharingClient errors", () => {
 });
 
 describe("SharingClient owner of record", () => {
-  const sign = jest.fn().mockReturnValue("token");
-  const tokens = { sign } as unknown as DelegationTokenService;
+  const tokens = fakeServiceTokens();
 
   it("registers a room's owner over PUT /internal/resources/owner", async () => {
     const fetchMock = jest
@@ -104,9 +104,11 @@ describe("SharingClient owner of record", () => {
     expect(JSON.parse(init.body as string)).toEqual({
       resourceType: "room",
       resourceId: "r-1",
+      ownerUserId: "u-1",
     });
-    // The owner travels as the token's sub, never in the body.
-    expect(sign).toHaveBeenCalledWith("nexus-sharing", { userId: "u-1" });
+    // This service's own statement, with its own token (TKT-125).
+    expect(tokens.audienceOf(init.headers)).toBe("nexus-sharing");
+    expect(tokens.userTokenOf(init.headers)).toBeUndefined();
     fetchMock.mockRestore();
   });
 });

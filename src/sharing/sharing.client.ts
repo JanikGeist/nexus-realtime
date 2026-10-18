@@ -1,5 +1,5 @@
 import { HttpException, Injectable, Logger } from "@nestjs/common";
-import { DelegationTokenService } from "@janikgeist/nexus-authz";
+import { ServiceTokenClient } from "@janikgeist/nexus-authz";
 
 const SHARING_URL = process.env["SHARING_URL"] ?? "http://nexus-sharing:3000";
 const REQUEST_TIMEOUT_MS = Number.parseInt(
@@ -50,7 +50,7 @@ const NOT_A_MEMBER: MembershipCheck = {
 export class SharingClient {
   private readonly logger = new Logger(SharingClient.name);
 
-  constructor(private readonly tokens: DelegationTokenService) {}
+  constructor(private readonly tokens: ServiceTokenClient) {}
 
   /**
    * Whether one user may act on one resource.
@@ -171,26 +171,25 @@ export class SharingClient {
     resourceId: string,
     ownerUserId: string,
   ): Promise<void> {
-    // The owner is the token's `sub`; nexus-sharing never reads it from the body.
-    await this.send(
-      "PUT",
-      "/internal/resources/owner",
-      { resourceType, resourceId },
+    // This service names the owner of its own room, with its own token; nexus-sharing
+    // accepts that only for resource type room (mayDeclareOwner).
+    await this.send("PUT", "/internal/resources/owner", {
+      resourceType,
+      resourceId,
       ownerUserId,
-    );
+    });
   }
 
   private async send(
     method: "POST" | "PUT" | "PATCH" | "DELETE",
     path: string,
     body: unknown,
-    userId?: string,
   ): Promise<void> {
     const res = await fetch(`${SHARING_URL}${path}`, {
       method,
       headers: {
         "content-type": "application/json",
-        authorization: `Bearer ${this.tokens.sign("nexus-sharing", { userId })}`,
+        ...(await this.tokens.authHeader("nexus-sharing")),
       },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -225,7 +224,7 @@ export class SharingClient {
 
   private async get<T>(path: string): Promise<T> {
     const res = await fetch(`${SHARING_URL}${path}`, {
-      headers: { authorization: `Bearer ${this.tokens.sign("nexus-sharing")}` },
+      headers: { ...(await this.tokens.authHeader("nexus-sharing")) },
       // Bound the call so a slow or stuck nexus-sharing cannot stall a message
       // send behind it.
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),

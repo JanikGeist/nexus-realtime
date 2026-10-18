@@ -16,7 +16,7 @@ import { McpApprovalsModule } from "./mcp-approvals/mcp-approvals.module";
 @Module({
   imports: [
     PrismaModule,
-    AuthzModule.forRoot({ serviceName: "nexus-realtime" }),
+    AuthzModule.forRoot({ serviceName: "nexus-realtime", callsServices: true }),
     MessagingModule.forRoot({
       serviceName: "realtime",
       outbox: {

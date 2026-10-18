@@ -85,9 +85,9 @@ GET    /stream?topics=a,b      SSE. ready → subscribed → events. Honours Las
 POST   /subscribe              { connectionId, topics[] } → { subscribed[], denied[] }
 POST   /unsubscribe            { connectionId, topics[] }
 POST   /presence               { connectionId, topic, view } — heartbeat and typing
-POST   /internal/publish       { topic, type, actorUserId?, data? }   [delegation JWT]
-POST   /internal/rooms         { sourceType, sourceId, title?, createdBy } [delegation JWT]
-DELETE /internal/rooms         { sourceType, sourceId } → 204           [delegation JWT]
+POST   /internal/publish       { topic, type, data? }   [service token]
+POST   /internal/rooms         { sourceType, sourceId, title?, createdBy } [service token]
+DELETE /internal/rooms         { sourceType, sourceId } → 204           [service token]
 
 GET    /rooms                  your rooms, with unread, memberCount and up to 5 members
 POST   /rooms                  open a group room

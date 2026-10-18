@@ -4,7 +4,7 @@ import { parseTopic, type Topic } from "../realtime/events";
 /**
  * The topic types each internal caller may publish into.
  *
- * Passing the delegation guard only proves a caller is one of ours. Without
+ * Passing the service-token guard only proves a caller is one of ours. Without
  * this, any of them could push events onto every topic, chat rooms and other
  * users' approval feeds included. A caller gets the types of the resources it
  * owns and nothing else; one that is missing here may not publish at all.

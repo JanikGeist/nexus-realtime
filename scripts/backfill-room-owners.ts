@@ -14,7 +14,7 @@
  *   npm run backfill:room-owners   (in the built image: node dist/scripts/backfill-room-owners.js)
  */
 import {
-  DelegationTokenService,
+  ServiceTokenClient,
   resolveAuthzOptions,
 } from "@janikgeist/nexus-authz";
 import { PrismaClient } from "@prisma/client";
@@ -23,8 +23,11 @@ import { SharingClient } from "../src/sharing/sharing.client";
 async function main(): Promise<void> {
   const prisma = new PrismaClient();
   const sharing = new SharingClient(
-    new DelegationTokenService(
-      resolveAuthzOptions({ serviceName: "nexus-realtime" }),
+    new ServiceTokenClient(
+      resolveAuthzOptions({
+        serviceName: "nexus-realtime",
+        callsServices: true,
+      }),
     ),
   );
 
