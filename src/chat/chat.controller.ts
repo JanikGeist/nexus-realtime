@@ -10,6 +10,7 @@ import {
   Query,
   UseGuards,
 } from "@nestjs/common";
+import { UuidParam } from "@janikgeist/nexus-http";
 import type { Room } from "@prisma/client";
 import {
   CurrentIdentity,
@@ -34,10 +35,8 @@ import { QueryMessagesDto } from "./dto/query-messages.dto";
  * sibling literal segment can never be captured as an id regardless of
  * controller registration order.
  */
-const ID =
-  ":id([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})";
-const MESSAGE_ID =
-  ":messageId([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})";
+const ID = ":id";
+const MESSAGE_ID = ":messageId";
 
 @Controller("rooms")
 @UseGuards(ForwardedIdentityGuard)
@@ -100,7 +99,10 @@ export class ChatController {
   }
 
   @Get(ID)
-  async get(@CurrentIdentity() identity: Identity, @Param("id") id: string) {
+  async get(
+    @CurrentIdentity() identity: Identity,
+    @UuidParam("id") id: string,
+  ) {
     const room = await this.rooms.get(id, identity.userId);
     const [decorated] = await this.decorate([room], identity.userId);
     return decorated;
@@ -109,14 +111,14 @@ export class ChatController {
   @Patch(ID)
   rename(
     @CurrentIdentity() identity: Identity,
-    @Param("id") id: string,
+    @UuidParam("id") id: string,
     @Body() dto: RenameRoomDto,
   ) {
     return this.rooms.rename(id, identity.userId, dto.title);
   }
 
   @Get(`${ID}/members`)
-  members(@CurrentIdentity() identity: Identity, @Param("id") id: string) {
+  members(@CurrentIdentity() identity: Identity, @UuidParam("id") id: string) {
     return this.rooms.members(id, identity.userId);
   }
 
@@ -124,7 +126,7 @@ export class ChatController {
   @HttpCode(204)
   addMember(
     @CurrentIdentity() identity: Identity,
-    @Param("id") id: string,
+    @UuidParam("id") id: string,
     @Body() dto: AddMemberDto,
   ) {
     return this.rooms.addMember(
@@ -139,7 +141,7 @@ export class ChatController {
   @HttpCode(204)
   updateMember(
     @CurrentIdentity() identity: Identity,
-    @Param("id") id: string,
+    @UuidParam("id") id: string,
     @Param("userId") userId: string,
     @Body() dto: UpdateMemberDto,
   ) {
@@ -155,7 +157,7 @@ export class ChatController {
   @HttpCode(204)
   removeMember(
     @CurrentIdentity() identity: Identity,
-    @Param("id") id: string,
+    @UuidParam("id") id: string,
     @Param("userId") userId: string,
   ) {
     return this.rooms.removeMember(id, identity.userId, userId);
@@ -164,7 +166,7 @@ export class ChatController {
   @Get(`${ID}/messages`)
   listMessages(
     @CurrentIdentity() identity: Identity,
-    @Param("id") id: string,
+    @UuidParam("id") id: string,
     @Query() query: QueryMessagesDto,
   ) {
     return this.messages.list(id, identity.userId, query);
@@ -173,7 +175,7 @@ export class ChatController {
   @Post(`${ID}/messages`)
   send(
     @CurrentIdentity() identity: Identity,
-    @Param("id") id: string,
+    @UuidParam("id") id: string,
     @Body() dto: CreateMessageDto,
   ) {
     return this.messages.create(id, identity.userId, dto);
@@ -182,8 +184,8 @@ export class ChatController {
   @Patch(`${ID}/messages/${MESSAGE_ID}`)
   edit(
     @CurrentIdentity() identity: Identity,
-    @Param("id") id: string,
-    @Param("messageId") messageId: string,
+    @UuidParam("id") id: string,
+    @UuidParam("messageId") messageId: string,
     @Body() dto: UpdateMessageDto,
   ) {
     return this.messages.update(id, messageId, identity.userId, dto.body);
@@ -193,8 +195,8 @@ export class ChatController {
   @HttpCode(204)
   remove(
     @CurrentIdentity() identity: Identity,
-    @Param("id") id: string,
-    @Param("messageId") messageId: string,
+    @UuidParam("id") id: string,
+    @UuidParam("messageId") messageId: string,
   ) {
     return this.messages.remove(id, messageId, identity.userId);
   }
@@ -203,7 +205,7 @@ export class ChatController {
   @HttpCode(204)
   markRead(
     @CurrentIdentity() identity: Identity,
-    @Param("id") id: string,
+    @UuidParam("id") id: string,
     @Body() dto: MarkReadDto,
   ) {
     return this.messages.markRead(id, identity.userId, dto.messageId);
