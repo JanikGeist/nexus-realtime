@@ -46,6 +46,15 @@ export class ConnectionRegistry {
     return topics;
   }
 
+  /**
+   * Ends every open stream. Runs on shutdown: an open SSE response would keep
+   * the HTTP server from closing until Docker's SIGKILL, and the clients just
+   * reconnect (with Last-Event-ID) to the next instance.
+   */
+  closeAll(): void {
+    for (const connection of [...this.connections.values()]) connection.close();
+  }
+
   /** Every connection this user has open, across tabs. */
   forUser(userId: string): Connection[] {
     return [...this.connections.values()].filter((c) => c.userId === userId);

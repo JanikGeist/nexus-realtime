@@ -48,6 +48,8 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
   onModuleDestroy(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    // Before Nest closes the HTTP server, which waits for every open response.
+    this.connections.closeAll();
   }
 
   /** Publishes an event to a topic. Fire-and-forget, by contract. */
