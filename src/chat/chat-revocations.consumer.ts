@@ -1,6 +1,6 @@
 import { Injectable, Logger, OnModuleInit } from "@nestjs/common";
 import { EVENTS_EXCHANGE, MessageConsumers } from "@janikgeist/nexus-messaging";
-import { PrismaService } from "../prisma/prisma.service";
+import type { Prisma } from "@prisma/client";
 import {
   SHARE_REVOKED,
   toShareRevoked,
@@ -22,18 +22,15 @@ import {
 export class ChatRevocationsConsumer implements OnModuleInit {
   private readonly logger = new Logger(ChatRevocationsConsumer.name);
 
-  constructor(
-    private readonly consumers: MessageConsumers,
-    private readonly prisma: PrismaService,
-  ) {}
+  constructor(private readonly consumers: MessageConsumers) {}
 
   async onModuleInit(): Promise<void> {
-    await this.consumers.register<ShareRevoked>({
+    await this.consumers.register<ShareRevoked, Prisma.TransactionClient>({
       purpose: "chat-revocations",
       bindings: [{ exchange: EVENTS_EXCHANGE, routingKey: SHARE_REVOKED }],
       validate: toShareRevoked,
-      handle: async ({ data }) => {
-        const removed = await this.dropMemberships(data);
+      handle: async ({ data, tx }) => {
+        const removed = await this.dropMemberships(tx, data);
         if (removed > 0) {
           this.logger.log(
             `${data.resourceType}:${data.resourceId} revoked for ${data.userId}, removed ${removed} room membership(s)`,
@@ -43,8 +40,11 @@ export class ChatRevocationsConsumer implements OnModuleInit {
     });
   }
 
-  /** Idempotent: a redelivery finds nothing left to delete. DMs are never touched. */
-  async dropMemberships(revoked: ShareRevoked): Promise<number> {
+  /** Runs in the message's transaction. DMs are never touched. */
+  async dropMemberships(
+    tx: Prisma.TransactionClient,
+    revoked: ShareRevoked,
+  ): Promise<number> {
     const room =
       revoked.resourceType === "room"
         ? { id: revoked.resourceId, kind: "GROUP" as const }
@@ -53,7 +53,7 @@ export class ChatRevocationsConsumer implements OnModuleInit {
             sourceType: revoked.resourceType,
             sourceId: revoked.resourceId,
           };
-    const { count } = await this.prisma.roomMember.deleteMany({
+    const { count } = await tx.roomMember.deleteMany({
       where: { userId: revoked.userId, room },
     });
     return count;

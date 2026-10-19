@@ -4,7 +4,7 @@ import {
   MessageConsumers,
   PoisonMessageError,
 } from "@janikgeist/nexus-messaging";
-import { PrismaService } from "../prisma/prisma.service";
+import type { Prisma } from "@prisma/client";
 
 /** Published by nexus-user after an admin deleted a user. */
 export const USER_DELETED = "user.user.deleted";
@@ -30,18 +30,15 @@ export interface UserDeleted {
 export class UserCleanupConsumer implements OnModuleInit {
   private readonly logger = new Logger(UserCleanupConsumer.name);
 
-  constructor(
-    private readonly consumers: MessageConsumers,
-    private readonly prisma: PrismaService,
-  ) {}
+  constructor(private readonly consumers: MessageConsumers) {}
 
   async onModuleInit(): Promise<void> {
-    await this.consumers.register<UserDeleted>({
+    await this.consumers.register<UserDeleted, Prisma.TransactionClient>({
       purpose: "user-cleanup",
       bindings: [{ exchange: EVENTS_EXCHANGE, routingKey: USER_DELETED }],
       validate: toUserDeleted,
-      handle: async ({ data }) => {
-        const r = await this.removeUser(data.userId);
+      handle: async ({ data, tx }) => {
+        const r = await this.removeUser(tx, data.userId);
         this.logger.log(
           `user ${data.userId} deleted: removed ${r.rooms} room(s) and ${r.memberships} membership(s), anonymised ${r.messages} message(s)`,
         );
@@ -49,33 +46,35 @@ export class UserCleanupConsumer implements OnModuleInit {
     });
   }
 
-  /** Idempotent: a second run finds nothing left keyed by the user. */
-  removeUser(
+  /**
+   * Runs in the message's transaction, so the rows and the processed-message
+   * record go together.
+   */
+  async removeUser(
+    tx: Prisma.TransactionClient,
     userId: string,
   ): Promise<{ rooms: number; messages: number; memberships: number }> {
-    return this.prisma.$transaction(async (tx) => {
-      // Members and messages cascade with the room. DMs are kept: the other
-      // person still has the conversation.
-      const rooms = await tx.room.deleteMany({
-        where: { createdBy: userId, kind: { in: ["GROUP", "LINKED"] } },
-      });
-      const messages = await tx.message.updateMany({
-        where: { senderId: userId },
-        data: { senderId: DELETED_USER_ID },
-      });
-      const memberships = await tx.roomMember.deleteMany({
-        where: { userId },
-      });
-      await tx.room.updateMany({
-        where: { createdBy: userId },
-        data: { createdBy: DELETED_USER_ID },
-      });
-      return {
-        rooms: rooms.count,
-        messages: messages.count,
-        memberships: memberships.count,
-      };
+    // Members and messages cascade with the room. DMs are kept: the other
+    // person still has the conversation.
+    const rooms = await tx.room.deleteMany({
+      where: { createdBy: userId, kind: { in: ["GROUP", "LINKED"] } },
     });
+    const messages = await tx.message.updateMany({
+      where: { senderId: userId },
+      data: { senderId: DELETED_USER_ID },
+    });
+    const memberships = await tx.roomMember.deleteMany({
+      where: { userId },
+    });
+    await tx.room.updateMany({
+      where: { createdBy: userId },
+      data: { createdBy: DELETED_USER_ID },
+    });
+    return {
+      rooms: rooms.count,
+      messages: messages.count,
+      memberships: memberships.count,
+    };
   }
 }
 

@@ -40,6 +40,8 @@ export class ShareRevocationsConsumer implements OnModuleInit {
       purpose: "sharing-grants",
       bindings: [{ exchange: EVENTS_EXCHANGE, routingKey: SHARE_REVOKED }],
       validate: toShareRevoked,
+      // Only open streams change here, nothing in the database: the
+      // message's transaction just records it as handled.
       handle: async ({ data }) => {
         const dropped = await this.realtime.reauthorizeUser(data.userId);
         if (dropped > 0) {
