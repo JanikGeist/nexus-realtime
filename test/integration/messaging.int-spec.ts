@@ -188,7 +188,11 @@ describe("messaging (real RabbitMQ)", () => {
     await eventually(async () => {
       expect(await it_.prisma.room.count({ where: { id: room } })).toBe(0);
     });
-    expect(await it_.prisma.room.count({ where: { id: dm.body.id } })).toBe(1);
+    // The DM stays for Bob, no longer naming Alice as its creator.
+    const kept = await it_.prisma.room.findUniqueOrThrow({
+      where: { id: dm.body.id },
+    });
+    expect(kept.createdBy).toBe(DELETED_USER_ID);
     expect(await it_.prisma.message.count({ where: { senderId: ALICE } })).toBe(
       0,
     );
