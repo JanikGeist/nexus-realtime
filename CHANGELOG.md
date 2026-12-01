@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-01
+
 ### Security
 
 - Updated body-parser, multer and @nestjs/platform-express to fix denial-of-service advisories
@@ -90,7 +92,8 @@ All notable changes to this project are documented here. The format is based on
 - Initial release
 - Platform live-update hub, with chat as its first tenant
 
-[Unreleased]: https://github.com/JanikGeist/nexus-realtime/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/JanikGeist/nexus-realtime/compare/v1.5.1...HEAD
+[1.5.1]: https://github.com/JanikGeist/nexus-realtime/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/JanikGeist/nexus-realtime/compare/v1.4.1...v1.5.0
 [1.4.1]: https://github.com/JanikGeist/nexus-realtime/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/JanikGeist/nexus-realtime/compare/v1.3.0...v1.4.0
