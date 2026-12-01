@@ -142,7 +142,11 @@ export class RealtimeController {
       });
     }, REAUTHORIZE_MS);
 
-    this.connections.add(connection);
+    if (!this.connections.add(connection)) {
+      // Shutting down: end it now, the client reconnects to the next instance.
+      teardown();
+      return;
+    }
     req.on("close", () => teardown());
     const streams = this.connections.forUser(identity.userId);
     for (const old of streams.slice(0, -MAX_STREAMS_PER_USER)) old.close();

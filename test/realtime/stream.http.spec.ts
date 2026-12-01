@@ -491,3 +491,50 @@ describe("SSE stream on shutdown (http)", () => {
     }
   }, 20000);
 });
+
+describe("SSE stream opened while shutting down (http)", () => {
+  it("is ended right away, so it can't keep app.close() waiting", async () => {
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(PrismaService)
+      .useValue(mockDeep<PrismaService>())
+      .overrideProvider(SharingClient)
+      .useValue(mockDeep<SharingClient>())
+      .overrideProvider(OIDC_CONFIG)
+      .useValue(oidc.config)
+      .compile();
+    const app = moduleRef.createNestApplication();
+    let client: http.ClientRequest | undefined;
+    try {
+      configureApp(app);
+      await app.init();
+      const server = app.getHttpServer() as http.Server;
+      await new Promise<void>((resolve) => server.listen(0, resolve));
+      const { port } = server.address() as AddressInfo;
+
+      // Shutdown has begun (the hook ran) while this request was still on its
+      // way through the guards.
+      app.get(ConnectionRegistry).closeAll();
+
+      const ended = await new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => resolve(false), 3000);
+        client = http.request(
+          { port, path: "/stream", headers: IDENTITY },
+          (res) => {
+            res.resume();
+            res.on("end", () => {
+              clearTimeout(timer);
+              resolve(true);
+            });
+          },
+        );
+        client.on("error", () => undefined);
+        client.end();
+      });
+      expect(ended).toBe(true);
+      expect(app.get(ConnectionRegistry).count()).toBe(0);
+    } finally {
+      client?.destroy();
+      await app.close();
+    }
+  }, 20000);
+});

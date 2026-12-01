@@ -27,9 +27,17 @@ export interface Connection {
 @Injectable()
 export class ConnectionRegistry {
   private readonly connections = new Map<string, Connection>();
+  private closing = false;
 
-  add(connection: Connection): void {
+  /**
+   * Registers a stream. Returns false once shutdown has begun: a request that
+   * was still in the guards when closeAll() ran would otherwise register a
+   * stream nobody ends, and the HTTP server would wait for it until SIGKILL.
+   */
+  add(connection: Connection): boolean {
+    if (this.closing) return false;
     this.connections.set(connection.id, connection);
+    return true;
   }
 
   get(connectionId: string): Connection | undefined {
@@ -54,6 +62,7 @@ export class ConnectionRegistry {
    * reconnect (with Last-Event-ID) to the next instance.
    */
   closeAll(): void {
+    this.closing = true;
     for (const connection of [...this.connections.values()]) connection.close();
   }
 
