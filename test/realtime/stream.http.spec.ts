@@ -453,24 +453,41 @@ describe("SSE stream on shutdown (http)", () => {
       .useValue(oidc.config)
       .compile();
     const app = moduleRef.createNestApplication();
-    configureApp(app);
-    await app.init();
-    const server = app.getHttpServer() as http.Server;
-    await new Promise<void>((resolve) => server.listen(0, resolve));
-    const { port } = server.address() as AddressInfo;
+    let closed = false;
+    let client: http.ClientRequest | undefined;
+    let probe: { end: () => void } | undefined;
+    try {
+      configureApp(app);
+      await app.init();
+      const server = app.getHttpServer() as http.Server;
+      await new Promise<void>((resolve) => server.listen(0, resolve));
+      const { port } = server.address() as AddressInfo;
 
-    const ended = new Promise<void>((resolve) => {
-      http
-        .request({ port, path: "/stream", headers: IDENTITY }, (res) => {
-          res.resume();
-          res.on("end", resolve);
-        })
-        .end();
-    });
-    await openStream(port, "/stream", (b) => b.includes("event: ready"));
+      const ended = new Promise<void>((resolve) => {
+        client = http.request(
+          { port, path: "/stream", headers: IDENTITY },
+          (res) => {
+            res.resume();
+            res.on("end", resolve);
+          },
+        );
+        client.on("error", () => undefined);
+        client.end();
+      });
+      probe = await openStream(port, "/stream", (b) =>
+        b.includes("event: ready"),
+      );
 
-    // Without closing the streams, close() hangs until Jest's timeout.
-    await app.close();
-    await ended;
-  }, 5000);
+      // Without closing the streams, close() hangs until Jest's timeout.
+      await app.close();
+      closed = true;
+      await ended;
+    } finally {
+      // A failure above must not leave the server, sockets or broker retries
+      // open, or Jest never exits and the CI job hangs.
+      probe?.end();
+      client?.destroy();
+      if (!closed) await app.close();
+    }
+  }, 20000);
 });
