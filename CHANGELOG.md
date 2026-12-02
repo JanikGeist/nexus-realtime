@@ -6,8 +6,12 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-02
+
 ### Changed
 
+- Broker messages are handled once: a consumer's database changes and the record that it handled the message commit in one transaction, and at most two are handled at a time
+- The outbox no longer stalls on a message the broker refuses (e.g. a command no service consumes): it is retried with a growing delay and parked after 5 attempts while later messages keep flowing; two instances never publish the same message
 - Releases are built once in CI and deployed by image digest: the VPS no longer builds, the migration runs before the swap, and a failed smoke test rolls back to the previous release (also by hand with the Rollback workflow)
 
 ## [1.5.2] - 2026-12-01
@@ -102,7 +106,8 @@ All notable changes to this project are documented here. The format is based on
 - Initial release
 - Platform live-update hub, with chat as its first tenant
 
-[Unreleased]: https://github.com/JanikGeist/nexus-realtime/compare/v1.5.2...HEAD
+[Unreleased]: https://github.com/JanikGeist/nexus-realtime/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/JanikGeist/nexus-realtime/compare/v1.5.2...v1.6.0
 [1.5.2]: https://github.com/JanikGeist/nexus-realtime/compare/v1.5.1...v1.5.2
 [1.5.1]: https://github.com/JanikGeist/nexus-realtime/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/JanikGeist/nexus-realtime/compare/v1.4.1...v1.5.0

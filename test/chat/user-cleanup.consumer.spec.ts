@@ -5,7 +5,7 @@ import type {
   ReceivedMessage,
 } from "@janikgeist/nexus-messaging";
 import { PoisonMessageError } from "@janikgeist/nexus-messaging";
-import type { PrismaService } from "../../src/prisma/prisma.service";
+import type { Prisma } from "@prisma/client";
 import {
   DELETED_USER_ID,
   UserCleanupConsumer,
@@ -14,28 +14,28 @@ import {
 } from "../../src/chat/user-cleanup.consumer";
 
 describe("UserCleanupConsumer", () => {
-  let prisma: DeepMockProxy<PrismaService>;
-  let definition: ConsumerDefinition<UserDeleted>;
+  let tx: DeepMockProxy<Prisma.TransactionClient>;
+  let definition: ConsumerDefinition<UserDeleted, Prisma.TransactionClient>;
 
   beforeEach(async () => {
-    prisma = mockDeep<PrismaService>();
-    prisma.$transaction.mockImplementation(((fn: (tx: unknown) => unknown) =>
-      fn(prisma)) as never);
-    prisma.room.deleteMany.mockResolvedValue({ count: 1 });
-    prisma.message.updateMany.mockResolvedValue({ count: 5 });
-    prisma.roomMember.deleteMany.mockResolvedValue({ count: 2 });
+    tx = mockDeep<Prisma.TransactionClient>();
+    tx.room.deleteMany.mockResolvedValue({ count: 1 });
+    tx.message.updateMany.mockResolvedValue({ count: 5 });
+    tx.roomMember.deleteMany.mockResolvedValue({ count: 2 });
     const consumers = {
-      register: jest.fn(async (d: ConsumerDefinition<UserDeleted>) => {
-        definition = d;
-      }),
+      register: jest.fn(
+        async (
+          d: ConsumerDefinition<UserDeleted, Prisma.TransactionClient>,
+        ) => {
+          definition = d;
+        },
+      ),
     } as unknown as MessageConsumers;
-    await new UserCleanupConsumer(
-      consumers,
-      prisma as unknown as PrismaService,
-    ).onModuleInit();
+    await new UserCleanupConsumer(consumers).onModuleInit();
     await definition.handle({
       data: { userId: "sub-1" },
-    } as ReceivedMessage<UserDeleted>);
+      tx: tx as Prisma.TransactionClient,
+    } as ReceivedMessage<UserDeleted, Prisma.TransactionClient>);
   });
 
   it("consumes user.user.deleted on realtime.user-cleanup", () => {
@@ -46,23 +46,23 @@ describe("UserCleanupConsumer", () => {
   });
 
   it("deletes the group and linked rooms they created, but not DMs", () => {
-    expect(prisma.room.deleteMany).toHaveBeenCalledWith({
+    expect(tx.room.deleteMany).toHaveBeenCalledWith({
       where: { createdBy: "sub-1", kind: { in: ["GROUP", "LINKED"] } },
     });
   });
 
   it("anonymises their messages everywhere else", () => {
-    expect(prisma.message.updateMany).toHaveBeenCalledWith({
+    expect(tx.message.updateMany).toHaveBeenCalledWith({
       where: { senderId: "sub-1" },
       data: { senderId: DELETED_USER_ID },
     });
   });
 
   it("removes their memberships and anonymises the DMs they opened", () => {
-    expect(prisma.roomMember.deleteMany).toHaveBeenCalledWith({
+    expect(tx.roomMember.deleteMany).toHaveBeenCalledWith({
       where: { userId: "sub-1" },
     });
-    expect(prisma.room.updateMany).toHaveBeenCalledWith({
+    expect(tx.room.updateMany).toHaveBeenCalledWith({
       where: { createdBy: "sub-1" },
       data: { createdBy: DELETED_USER_ID },
     });

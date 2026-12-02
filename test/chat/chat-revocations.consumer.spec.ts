@@ -4,7 +4,7 @@ import type {
   MessageConsumers,
   ReceivedMessage,
 } from "@janikgeist/nexus-messaging";
-import type { PrismaService } from "../../src/prisma/prisma.service";
+import type { Prisma } from "@prisma/client";
 import { ChatRevocationsConsumer } from "../../src/chat/chat-revocations.consumer";
 import type { ShareRevoked } from "../../src/realtime/share-revocations.consumer";
 
@@ -17,21 +17,22 @@ const REVOKED: ShareRevoked = {
 };
 
 describe("ChatRevocationsConsumer", () => {
-  let prisma: DeepMockProxy<PrismaService>;
-  let definition: ConsumerDefinition<ShareRevoked>;
+  let tx: DeepMockProxy<Prisma.TransactionClient>;
+  let definition: ConsumerDefinition<ShareRevoked, Prisma.TransactionClient>;
 
   beforeEach(async () => {
-    prisma = mockDeep<PrismaService>();
-    prisma.roomMember.deleteMany.mockResolvedValue({ count: 1 });
+    tx = mockDeep<Prisma.TransactionClient>();
+    tx.roomMember.deleteMany.mockResolvedValue({ count: 1 });
     const consumers = {
-      register: jest.fn(async (d: ConsumerDefinition<ShareRevoked>) => {
-        definition = d;
-      }),
+      register: jest.fn(
+        async (
+          d: ConsumerDefinition<ShareRevoked, Prisma.TransactionClient>,
+        ) => {
+          definition = d;
+        },
+      ),
     } as unknown as MessageConsumers;
-    await new ChatRevocationsConsumer(
-      consumers,
-      prisma as unknown as PrismaService,
-    ).onModuleInit();
+    await new ChatRevocationsConsumer(consumers).onModuleInit();
   });
 
   it("consumes sharing.share.revoked on its own queue", () => {
@@ -42,9 +43,12 @@ describe("ChatRevocationsConsumer", () => {
   });
 
   it("drops the member's row of a group room whose share was revoked", async () => {
-    await definition.handle({ data: REVOKED } as ReceivedMessage<ShareRevoked>);
+    await definition.handle({
+      data: REVOKED,
+      tx: tx as Prisma.TransactionClient,
+    } as ReceivedMessage<ShareRevoked, Prisma.TransactionClient>);
 
-    expect(prisma.roomMember.deleteMany).toHaveBeenCalledWith({
+    expect(tx.roomMember.deleteMany).toHaveBeenCalledWith({
       where: { userId: "user-1", room: { id: "room-1", kind: "GROUP" } },
     });
   });
@@ -52,9 +56,10 @@ describe("ChatRevocationsConsumer", () => {
   it("drops the member's row of the room linked to a revoked trip", async () => {
     await definition.handle({
       data: { ...REVOKED, resourceType: "trip", resourceId: "trip-1" },
-    } as ReceivedMessage<ShareRevoked>);
+      tx: tx as Prisma.TransactionClient,
+    } as ReceivedMessage<ShareRevoked, Prisma.TransactionClient>);
 
-    expect(prisma.roomMember.deleteMany).toHaveBeenCalledWith({
+    expect(tx.roomMember.deleteMany).toHaveBeenCalledWith({
       where: {
         userId: "user-1",
         room: { kind: "LINKED", sourceType: "trip", sourceId: "trip-1" },
