@@ -6,6 +6,9 @@ import {
 import type { Room } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { SharingClient } from "../sharing/sharing.client";
+import { AccessCache } from "../realtime/access-cache";
+import { TopicAuthorizer } from "../realtime/topic-authorizer";
+import { roomTopic } from "./room-topic";
 
 /** What a given user may do in a given room. */
 export interface RoomAccess {
@@ -33,13 +36,23 @@ const NO_ACCESS: RoomAccess = { member: false, write: false, admin: false };
  * The local RoomMember table is never consulted for authority on the latter two.
  * It carries read cursors and mute settings, which is state, and state that can
  * be rebuilt from nothing cannot drift from the truth.
+ *
+ * nexus-sharing's answer for a group or linked room is kept for 60 s when it
+ * admits someone (never when it refuses), so a burst of chat requests asks it
+ * once. The cache hangs off the TopicAuthorizer: a roster change made here, or
+ * nexus-sharing's share-revoked event, clears it like the hub's own.
  */
 @Injectable()
 export class RoomMembershipService {
+  private readonly cache = new AccessCache<RoomAccess>();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly sharing: SharingClient,
-  ) {}
+    authorizer: TopicAuthorizer,
+  ) {
+    authorizer.attach(this.cache);
+  }
 
   async access(room: Room, userId: string): Promise<RoomAccess> {
     if (room.kind === "DM") {
@@ -62,11 +75,15 @@ export class RoomMembershipService {
       return { member: true, write: true, admin: true };
     }
 
+    const topic = roomTopic(room.id);
+    const cached = this.cache.get(topic, userId);
+    if (cached) return cached;
+
     const { resourceType, resourceId } = this.authorityFor(room);
     const check = await this.sharing.check(resourceType, resourceId, userId);
     if (!check.member) return NO_ACCESS;
 
-    return {
+    const access: RoomAccess = {
       member: true,
       // Everyone in a linked room may speak. `permWrite` on the source resource
       // governs the resource — on a trip it means "may propose and vote" — and
@@ -78,6 +95,8 @@ export class RoomMembershipService {
       // add people to the trip may add them to its chat, and nobody else.
       admin: check.owner || check.permGrant,
     };
+    this.cache.set(topic, userId, access);
+    return access;
   }
 
   /** The room, if this user may see it at all. */
