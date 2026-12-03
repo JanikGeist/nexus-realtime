@@ -14,7 +14,7 @@ import {
   toPage,
 } from "../common/page.dto";
 import { PrismaService } from "../prisma/prisma.service";
-import { SharingClient } from "../sharing/sharing.client";
+import { SharingClient, type ResourceRoster } from "../sharing/sharing.client";
 import { UserClient } from "../user/user.client";
 import { RealtimeService } from "../realtime/realtime.service";
 import { TopicAuthorizer } from "../realtime/topic-authorizer";
@@ -28,6 +28,12 @@ export interface RoomMemberView {
   username: string | null;
   write: boolean;
   admin: boolean;
+}
+
+/** A room's member count and the first few members, for the room list. */
+export interface RoomRoster {
+  count: number;
+  members: RoomMemberView[];
 }
 
 /**
@@ -325,19 +331,23 @@ export class RoomsService {
   }
 
   /**
-   * Rosters for many rooms at once, for the room list's member facepile.
+   * Member counts and the first few members of many rooms at once, for the
+   * room list's facepile.
    *
    * Deliberately not members() in a loop: that re-checks access per room, which
    * the caller has already established by the fact these rooms came out of
-   * list(). DMs collapse into one query and one name lookup; shared rooms need
-   * a call each, since nexus-sharing has no batch form, so they go in parallel.
+   * list(). DMs collapse into one query and one name lookup; shared rooms into
+   * one batch roster call to nexus-sharing, whatever their number.
    *
-   * A roster that fails to load degrades to empty rather than taking the whole
-   * list down with it - a missing facepile is a worse room list, not a broken
+   * Rosters that fail to load degrade to empty rather than taking the whole
+   * list down with them - a missing facepile is a worse room list, not a broken
    * page.
    */
-  async rosters(rooms: Room[]): Promise<Map<string, RoomMemberView[]>> {
-    const out = new Map<string, RoomMemberView[]>();
+  async rosters(
+    rooms: Room[],
+    firstMembers: number,
+  ): Promise<Map<string, RoomRoster>> {
+    const out = new Map<string, RoomRoster>();
     const dms = rooms.filter((r) => r.kind === "DM");
     const shared = rooms.filter((r) => r.kind !== "DM");
 
@@ -347,9 +357,12 @@ export class RoomsService {
         select: { roomId: true, userId: true },
       });
       const names = await this.users.findUsernames(rows.map((r) => r.userId));
-      for (const dm of dms) out.set(dm.id, []);
+      for (const dm of dms) out.set(dm.id, { count: 0, members: [] });
       for (const row of rows) {
-        out.get(row.roomId)?.push({
+        const roster = out.get(row.roomId);
+        if (!roster) continue;
+        roster.count += 1;
+        roster.members.push({
           userId: row.userId,
           username: names.get(row.userId) ?? null,
           write: true,
@@ -358,45 +371,61 @@ export class RoomsService {
       }
     }
 
-    await Promise.all(
-      shared.map(async (room) => {
-        try {
-          const source = this.rosterSource(room);
-          const shares = await this.sharing.members(source.type, source.id);
-          const linked = room.kind === "LINKED";
-          const members: RoomMemberView[] = shares.map((s) => ({
-            userId: s.granteeUserId,
-            username: s.granteeUsername,
-            write: linked || s.permWrite,
-            admin: s.permGrant,
-          }));
-          // The creator holds no share, so they are absent from the grantee
-          // list and would be missing from their own room's facepile.
-          if (!members.some((m) => m.userId === room.createdBy)) {
-            members.unshift({
-              userId: room.createdBy,
-              username: null,
-              write: true,
-              admin: true,
-            });
-          }
-          out.set(room.id, members);
-        } catch {
-          out.set(room.id, []);
+    if (shared.length > 0) {
+      const sources = shared.map((room) => this.rosterSource(room));
+      let fetched: ResourceRoster[] = [];
+      try {
+        fetched = await this.sharing.rosters(
+          sources.map((s) => ({ resourceType: s.type, resourceId: s.id })),
+          firstMembers,
+        );
+      } catch (err: unknown) {
+        this.logger.warn(`Room rosters failed to load: ${String(err)}`);
+      }
+      const bySource = new Map(
+        fetched.map((r) => [`${r.resourceType}:${r.resourceId}`, r]),
+      );
+
+      shared.forEach((room, i) => {
+        const source = sources[i]!;
+        const roster = bySource.get(`${source.type}:${source.id}`);
+        if (!roster) {
+          out.set(room.id, { count: 0, members: [] });
+          return;
         }
-      }),
-    );
+        const linked = room.kind === "LINKED";
+        const members: RoomMemberView[] = roster.members.map((s) => ({
+          userId: s.granteeUserId,
+          username: s.granteeUsername,
+          write: linked || s.permWrite,
+          admin: s.permGrant,
+        }));
+        // The creator holds no share, so they are absent from the grantee
+        // list and would be missing from their own room's facepile and count.
+        let count = roster.memberCount;
+        if (!members.some((m) => m.userId === room.createdBy)) {
+          members.unshift({
+            userId: room.createdBy,
+            username: null,
+            write: true,
+            admin: true,
+          });
+          count += 1;
+        }
+        out.set(room.id, { count, members: members.slice(0, firstMembers) });
+      });
+    }
 
     // Creators were added without a name; resolve whatever is still missing in
     // one pass, from a cache that usually already holds them.
     const unnamed = [...out.values()]
-      .flat()
+      .flatMap((r) => r.members)
       .filter((m) => m.username === null)
       .map((m) => m.userId);
     if (unnamed.length > 0) {
       const names = await this.users.findUsernames(unnamed);
-      for (const members of out.values()) {
-        for (const member of members) {
+      for (const roster of out.values()) {
+        for (const member of roster.members) {
           if (member.username === null) {
             member.username = names.get(member.userId) ?? null;
           }

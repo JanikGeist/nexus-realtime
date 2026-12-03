@@ -112,3 +112,45 @@ describe("SharingClient owner of record", () => {
     fetchMock.mockRestore();
   });
 });
+
+describe("SharingClient.rosters", () => {
+  const tokens: ServiceTokenClient = fakeServiceTokens();
+  let fetchMock: jest.SpyInstance;
+
+  beforeEach(() => {
+    fetchMock = jest.spyOn(globalThis, "fetch");
+  });
+
+  afterEach(() => fetchMock.mockRestore());
+
+  it("asks for every resource in one POST and returns the items", async () => {
+    const items = [
+      { resourceType: "room", resourceId: "r-1", memberCount: 0, members: [] },
+    ];
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ items, nextCursor: null }), {
+        status: 200,
+      }),
+    );
+
+    const out = await new SharingClient(tokens).rosters(
+      [{ resourceType: "room", resourceId: "r-1" }],
+      5,
+    );
+
+    expect(out).toEqual(items);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(String(url)).toMatch(/\/internal\/shares\/rosters$/);
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body as string)).toEqual({
+      resources: [{ resourceType: "room", resourceId: "r-1" }],
+      firstMembers: 5,
+    });
+  });
+
+  it("makes no call for no resources", async () => {
+    await expect(new SharingClient(tokens).rosters([], 5)).resolves.toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});

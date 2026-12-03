@@ -1,5 +1,8 @@
 import { Injectable, Logger } from "@nestjs/common";
+import { AccessCache } from "./access-cache";
 import { parseTopic, type Topic } from "./events";
+
+export { AUTHZ_CACHE_MS } from "./access-cache";
 
 /**
  * Whether one user may subscribe to one topic.
@@ -10,14 +13,6 @@ import { parseTopic, type Topic } from "./events";
 export interface TopicResolver {
   /** True if this user may receive events on this topic. */
   mayRead(resourceId: string, userId: string): Promise<boolean>;
-}
-
-/** How long a positive answer is trusted before it is asked again. */
-export const AUTHZ_CACHE_MS = 60_000;
-
-interface CacheEntry {
-  allowed: boolean;
-  at: number;
 }
 
 /**
@@ -32,7 +27,12 @@ interface CacheEntry {
 export class TopicAuthorizer {
   private readonly logger = new Logger(TopicAuthorizer.name);
   private readonly resolvers = new Map<string, TopicResolver>();
-  private readonly cache = new Map<string, CacheEntry>();
+  private readonly cache = new AccessCache<true>();
+  /**
+   * Other positive-answer caches keyed by topic (chat's per-room access), so a
+   * revocation that reaches the hub reaches them too.
+   */
+  private readonly attached: AccessCache<unknown>[] = [];
 
   /**
    * Called by each tenant module at startup. Chat registers "room"; types whose
@@ -40,6 +40,15 @@ export class TopicAuthorizer {
    */
   register(resourceType: string, resolver: TopicResolver): void {
     this.resolvers.set(resourceType, resolver);
+  }
+
+  /**
+   * Puts another cache under this one's invalidation: whatever forgets an
+   * answer here (a roster change, a share-revoked event, expiry) forgets it
+   * there too.
+   */
+  attach(cache: AccessCache<unknown>): void {
+    this.attached.push(cache);
   }
 
   async mayRead(
@@ -60,9 +69,7 @@ export class TopicAuthorizer {
       return false;
     }
 
-    const key = `${topic} ${userId}`;
-    const hit = this.cache.get(key);
-    if (hit && now - hit.at < AUTHZ_CACHE_MS) return hit.allowed;
+    if (this.cache.get(topic, userId, now)) return true;
 
     let allowed = false;
     try {
@@ -73,32 +80,26 @@ export class TopicAuthorizer {
       return false;
     }
 
-    if (allowed) this.cache.set(key, { allowed, at: now });
+    if (allowed) this.cache.set(topic, userId, true, now);
     return allowed;
   }
 
   /** Drops expired entries. Driven by RealtimeService's sweep. */
   prune(now: number = Date.now()): void {
-    for (const [key, entry] of this.cache) {
-      if (now - entry.at >= AUTHZ_CACHE_MS) this.cache.delete(key);
-    }
+    for (const cache of this.caches()) cache.prune(now);
   }
 
   /** Forget one cached answer — used when a roster change is known locally. */
   invalidate(topic: Topic, userId?: string): void {
-    if (userId) {
-      this.cache.delete(`${topic} ${userId}`);
-      return;
-    }
-    for (const key of this.cache.keys()) {
-      if (key.startsWith(`${topic} `)) this.cache.delete(key);
-    }
+    for (const cache of this.caches()) cache.invalidate(topic, userId);
   }
 
   /** Forget every cached answer for one user — their memberships changed. */
   invalidateUser(userId: string): void {
-    for (const key of this.cache.keys()) {
-      if (key.endsWith(` ${userId}`)) this.cache.delete(key);
-    }
+    for (const cache of this.caches()) cache.invalidateUser(userId);
+  }
+
+  private caches(): AccessCache<unknown>[] {
+    return [this.cache, ...this.attached];
   }
 }
