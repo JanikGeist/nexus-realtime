@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- Chat endpoints on group and linked rooms keep nexus-sharing's "is a member" answer for 60 seconds instead of asking on every request; a refusal is never kept, and a revoked share or a roster change made in chat clears it at once
+- The room list counts unread messages for all rooms in one query and loads every room's member count and facepile in one call to nexus-sharing, instead of one query and one call per room
+- Marking a message read no longer loads the message body
+
 ## [1.6.0] - 2026-12-02
 
 ### Changed
