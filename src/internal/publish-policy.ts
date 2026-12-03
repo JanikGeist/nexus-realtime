@@ -14,6 +14,7 @@ import { parseTopic, type Topic } from "../realtime/events";
  */
 const PUBLISH_TYPES = new Map<string, readonly string[]>([
   ["nexus-mcp", ["mcp-approvals"]],
+  ["nexus-notifications", ["notifications"]],
 ]);
 
 export function assertMayPublish(caller: string, topic: Topic): void {

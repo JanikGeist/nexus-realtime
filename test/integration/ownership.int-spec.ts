@@ -229,6 +229,16 @@ const CASES: Case[] = [
     status: 403,
   },
   {
+    name: "nexus-notifications publishes into a chat room",
+    operation: "POST /internal/publish",
+    auth: service("nexus-notifications"),
+    call: (w) => ({
+      path: "/internal/publish",
+      body: { topic: `room:${w.group}`, type: "message.created" },
+    }),
+    status: 403,
+  },
+  {
     name: "nexus-vacations publishes into a chat room",
     operation: "POST /internal/publish",
     auth: service("nexus-vacations"),
@@ -468,6 +478,24 @@ describe("rooms, messages and streams (real MySQL)", () => {
       body: { connectionId: bob.connectionId, topics },
     });
     expect(denied.body).toEqual({ subscribed: [], denied: topics });
+    // The bell and the approvals banner are one user's own feed, nobody else's.
+    const feeds = [`notifications:${ALICE}`, `mcp-approvals:${ALICE}`];
+    const deniedFeeds = await send(user(BOB), "post", {
+      path: "/subscribe",
+      body: { connectionId: bob.connectionId, topics: feeds },
+    });
+    expect(deniedFeeds.body).toEqual({ subscribed: [], denied: feeds });
+    const ownFeed = await send(user(BOB), "post", {
+      path: "/subscribe",
+      body: {
+        connectionId: bob.connectionId,
+        topics: [`notifications:${BOB}`],
+      },
+    });
+    expect(ownFeed.body).toEqual({
+      subscribed: [`notifications:${BOB}`],
+      denied: [],
+    });
     // Presence is only for topics the stream joined.
     await send(user(BOB), "post", {
       path: "/presence",
