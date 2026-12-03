@@ -225,6 +225,38 @@ describe("HTTP routing & validation (e2e)", () => {
         .expect(403);
     });
 
+    it("lets nexus-notifications publish into notifications topics only", async () => {
+      const publish = jest.spyOn(app.get(RealtimeService), "publish");
+      const token = await tokenFor("nexus-notifications");
+
+      await request(app.getHttpServer())
+        .post("/internal/publish")
+        .set("authorization", `Bearer ${token}`)
+        .send({
+          topic: `notifications:${USER}`,
+          type: "notification.created",
+          data: { id: "n-1" },
+        })
+        .expect(202);
+      expect(publish).toHaveBeenCalledWith(`notifications:${USER}`, {
+        id: "n-1",
+        type: "notification.created",
+        actorUserId: null,
+      });
+      publish.mockRestore();
+
+      await request(app.getHttpServer())
+        .post("/internal/publish")
+        .set("authorization", `Bearer ${token}`)
+        .send({ topic: `room:${ROOM}`, type: "message.created" })
+        .expect(403);
+      await request(app.getHttpServer())
+        .post("/internal/publish")
+        .set("authorization", `Bearer ${token}`)
+        .send({ topic: `mcp-approvals:${USER}`, type: "approval.created" })
+        .expect(403);
+    });
+
     it("403s an allowed caller that may not publish at all", async () => {
       await request(app.getHttpServer())
         .post("/internal/publish")

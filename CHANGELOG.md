@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- A `notifications:<user>` topic carries a user's notification inbox events (only that user can subscribe), and nexus-notifications may publish into it
+
 ## [1.6.0] - 2026-12-02
 
 ### Changed
