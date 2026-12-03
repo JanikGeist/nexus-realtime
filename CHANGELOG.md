@@ -12,6 +12,7 @@ All notable changes to this project are documented here. The format is based on
 - The room list counts unread messages for all rooms in one query and loads every room's member count and facepile in one call to nexus-sharing, instead of one query and one call per room
 - Marking a message read no longer loads the message body
 - Deleting a user and listing rooms use indexes on the room creator and message sender instead of scanning the tables
+- Container memory limit lowered from 256 to 192 MiB, with the V8 heap capped at 144 MiB (`NODE_OPTIONS`), and the connection pool set explicitly (`connection_limit=5`, `pool_timeout=10` in the `DATABASE_URL` of `.env.example`) so it no longer depends on the host's CPU count
 
 ## [1.6.0] - 2026-12-02
 
