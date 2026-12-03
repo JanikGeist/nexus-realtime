@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- Deleting a user and listing rooms use indexes on the room creator and message sender instead of scanning the tables
+
 ## [1.6.0] - 2026-12-02
 
 ### Changed
