@@ -432,6 +432,26 @@ describe("RoomsService", () => {
   });
 
   describe("rosters", () => {
+    /** nexus-sharing's batch answer for one resource. */
+    function roster(
+      resourceType: string,
+      resourceId: string,
+      members: {
+        granteeUserId: string;
+        granteeUsername: string;
+        permWrite: boolean;
+        permGrant: boolean;
+      }[],
+      memberCount = members.length,
+    ) {
+      return {
+        resourceType,
+        resourceId,
+        memberCount,
+        members: members.map((m, i) => ({ id: `s${i}`, ...m })),
+      };
+    }
+
     it("collapses every DM into one query and one name lookup", async () => {
       prisma.roomMember.findMany.mockResolvedValue([
         { roomId: "dm-1", userId: "user-1" },
@@ -447,90 +467,130 @@ describe("RoomsService", () => {
         ]),
       );
 
-      const out = await service.rosters([
-        makeRoom({ id: "dm-1", kind: "DM", dmKey: "a" }),
-        makeRoom({ id: "dm-2", kind: "DM", dmKey: "b" }),
-      ]);
+      const out = await service.rosters(
+        [
+          makeRoom({ id: "dm-1", kind: "DM", dmKey: "a" }),
+          makeRoom({ id: "dm-2", kind: "DM", dmKey: "b" }),
+        ],
+        5,
+      );
 
       // Two rooms, still one round trip each for rows and names.
       expect(prisma.roomMember.findMany).toHaveBeenCalledTimes(1);
       expect(users.findUsernames).toHaveBeenCalledTimes(1);
-      expect(out.get("dm-1")!.map((m) => m.username)).toEqual(["ann", "bo"]);
+      expect(out.get("dm-1")!.count).toBe(2);
+      expect(out.get("dm-1")!.members.map((m) => m.username)).toEqual([
+        "ann",
+        "bo",
+      ]);
+      expect(sharing.rosters).not.toHaveBeenCalled();
+    });
+
+    it("asks nexus-sharing once for every shared room", async () => {
+      sharing.rosters.mockResolvedValue([]);
+      users.findUsernames.mockResolvedValue(new Map());
+
+      await service.rosters(
+        [
+          makeRoom({ id: "group-1" }),
+          makeRoom({ id: "group-2" }),
+          makeRoom({
+            id: "linked-1",
+            kind: "LINKED",
+            sourceType: "trip",
+            sourceId: "trip-9",
+          }),
+        ],
+        5,
+      );
+
+      expect(sharing.rosters).toHaveBeenCalledTimes(1);
+      // A linked room's roster is its source resource's.
+      expect(sharing.rosters).toHaveBeenCalledWith(
+        [
+          { resourceType: "room", resourceId: "group-1" },
+          { resourceType: "room", resourceId: "group-2" },
+          { resourceType: "trip", resourceId: "trip-9" },
+        ],
+        5,
+      );
       expect(sharing.members).not.toHaveBeenCalled();
     });
 
     it("lets every member of a linked room write, and only there", async () => {
-      sharing.members.mockResolvedValue([
-        {
-          id: "s1",
-          granteeUserId: "user-2",
-          granteeUsername: "bo",
-          permWrite: false,
-          permGrant: false,
-        },
+      const bo = {
+        granteeUserId: "user-2",
+        granteeUsername: "bo",
+        permWrite: false,
+        permGrant: false,
+      };
+      sharing.rosters.mockResolvedValue([
+        roster("trip", "trip-9", [bo]),
+        roster("room", "group-1", [bo]),
       ]);
       users.findUsernames.mockResolvedValue(new Map());
 
-      const out = await service.rosters([
-        makeRoom({
-          id: "linked-1",
-          kind: "LINKED",
-          sourceType: "trip",
-          sourceId: "trip-9",
-        }),
-        makeRoom({ id: "group-1" }),
-      ]);
+      const out = await service.rosters(
+        [
+          makeRoom({
+            id: "linked-1",
+            kind: "LINKED",
+            sourceType: "trip",
+            sourceId: "trip-9",
+          }),
+          makeRoom({ id: "group-1" }),
+        ],
+        5,
+      );
 
       const write = (roomId: string) =>
-        out.get(roomId)?.find((m) => m.userId === "user-2")?.write;
+        out.get(roomId)?.members.find((m) => m.userId === "user-2")?.write;
       expect(write("linked-1")).toBe(true);
       expect(write("group-1")).toBe(false);
     });
 
-    it("reads a linked room's roster from its source resource", async () => {
-      sharing.members.mockResolvedValue([]);
-      users.findUsernames.mockResolvedValue(new Map());
-
-      await service.rosters([
-        makeRoom({ kind: "LINKED", sourceType: "trip", sourceId: "trip-9" }),
-      ]);
-
-      expect(sharing.members).toHaveBeenCalledWith("trip", "trip-9");
-    });
-
-    it("includes the creator, who holds no share", async () => {
-      sharing.members.mockResolvedValue([
-        {
-          id: "s1",
-          granteeUserId: "user-2",
-          granteeUsername: "bo",
-          permWrite: true,
-          permGrant: false,
-        },
+    it("counts the creator, who holds no share, and keeps the facepile short", async () => {
+      sharing.rosters.mockResolvedValue([
+        roster(
+          "room",
+          "room-1",
+          [
+            {
+              granteeUserId: "user-2",
+              granteeUsername: "bo",
+              permWrite: true,
+              permGrant: false,
+            },
+          ],
+          9,
+        ),
       ]);
       users.findUsernames.mockResolvedValue(new Map([["owner-1", "ann"]]));
 
-      const out = await service.rosters([makeRoom({ createdBy: "owner-1" })]);
+      const out = await service.rosters(
+        [makeRoom({ createdBy: "owner-1" })],
+        1,
+      );
 
-      expect(out.get("room-1")).toEqual([
-        { userId: "owner-1", username: "ann", write: true, admin: true },
-        { userId: "user-2", username: "bo", write: true, admin: false },
-      ]);
+      expect(out.get("room-1")).toEqual({
+        count: 10,
+        members: [
+          { userId: "owner-1", username: "ann", write: true, admin: true },
+        ],
+      });
     });
 
-    it("degrades one unreachable roster to empty rather than failing the list", async () => {
-      sharing.members
-        .mockRejectedValueOnce(new Error("sharing is down"))
-        .mockResolvedValueOnce([]);
+    it("degrades to empty rosters rather than failing the list", async () => {
+      sharing.rosters.mockRejectedValue(new Error("sharing is down"));
       users.findUsernames.mockResolvedValue(new Map());
 
-      const out = await service.rosters([
-        makeRoom({ id: "room-1" }),
-        makeRoom({ id: "room-2" }),
-      ]);
+      const out = await service.rosters(
+        [makeRoom({ id: "room-1" }), makeRoom({ id: "room-2" })],
+        5,
+      );
 
       // A missing facepile is a worse room list, not a broken page.
-      expect(out.get("room-1")).toEqual([]);
+      expect(out.get("room-1")).toEqual({ count: 0, members: [] });
       expect(out.has("room-2")).toBe(true);
     });
   });

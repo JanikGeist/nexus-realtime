@@ -247,6 +247,61 @@ describe("MessagesService", () => {
         service.markRead("room-1", "user-2", "elsewhere"),
       ).rejects.toThrow(NotFoundException);
     });
+
+    it("reads only the message's position, never its body", async () => {
+      prisma.message.findFirst.mockResolvedValue({ seq: 10n } as never);
+      prisma.roomMember.findUnique.mockResolvedValue(null);
+
+      await service.markRead("room-1", "user-2", "msg-1");
+
+      expect(prisma.message.findFirst).toHaveBeenCalledWith({
+        where: { id: "msg-1", roomId: "room-1" },
+        select: { seq: true },
+      });
+    });
+  });
+
+  describe("unreadCounts", () => {
+    it("counts every room in one grouped query, each from its own cursor", async () => {
+      prisma.roomMember.findMany.mockResolvedValue([
+        { roomId: "room-1", lastReadMessageId: "read-1" },
+        { roomId: "room-2", lastReadMessageId: null },
+      ] as never);
+      prisma.message.findMany.mockResolvedValue([
+        { id: "read-1", seq: 7n },
+      ] as never);
+      (prisma.message.groupBy as unknown as jest.Mock).mockResolvedValue([
+        { roomId: "room-1", _count: { _all: 2 } },
+      ]);
+
+      const counts = await service.unreadCounts(
+        ["room-1", "room-2", "room-3"],
+        "user-2",
+      );
+
+      expect(counts).toEqual({ "room-1": 2, "room-2": 0, "room-3": 0 });
+      expect(prisma.message.count).not.toHaveBeenCalled();
+      expect(prisma.message.groupBy).toHaveBeenCalledTimes(1);
+      expect(prisma.message.groupBy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          by: ["roomId"],
+          where: {
+            deletedAt: null,
+            senderId: { not: "user-2" },
+            OR: [
+              { roomId: "room-1", seq: { gt: 7n } },
+              { roomId: "room-2", seq: { gt: 0n } },
+              { roomId: "room-3", seq: { gt: 0n } },
+            ],
+          },
+        }),
+      );
+    });
+
+    it("asks nothing for no rooms", async () => {
+      await expect(service.unreadCounts([], "user-2")).resolves.toEqual({});
+      expect(prisma.message.groupBy).not.toHaveBeenCalled();
+    });
   });
 
   describe("notification fan-out", () => {

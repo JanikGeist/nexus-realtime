@@ -19,6 +19,7 @@ import {
   SharingClient,
   type GrantedResource,
   type MembershipCheck,
+  type ResourceRoster,
   type ShareMember,
 } from "../../src/sharing/sharing.client";
 import { UserClient } from "../../src/user/user.client";
@@ -47,6 +48,7 @@ export class FakeSharing implements Pick<
   SharingClient,
   | "check"
   | "members"
+  | "rosters"
   | "grantedTo"
   | "grant"
   | "updateGrant"
@@ -90,6 +92,23 @@ export class FakeSharing implements Pick<
       [...this.shares.values()]
         .filter((s) => s.resourceType === type && s.resourceId === id)
         .map(({ resourceType: _t, resourceId: _i, ...member }) => member),
+    );
+  }
+
+  async rosters(
+    resources: { resourceType: string; resourceId: string }[],
+    firstMembers: number,
+  ): Promise<ResourceRoster[]> {
+    return Promise.all(
+      resources.map(async ({ resourceType, resourceId }) => {
+        const members = await this.members(resourceType, resourceId);
+        return {
+          resourceType,
+          resourceId,
+          memberCount: members.length,
+          members: members.slice(0, firstMembers),
+        };
+      }),
     );
   }
 
