@@ -257,6 +257,64 @@ describe("SSE stream (http)", () => {
     expect(replayed.data).toMatchObject({ topic: "room:abc" });
   });
 
+  it("resumes from a lastEventId query param, for a client that had to open a new EventSource", async () => {
+    prisma.room.findUnique.mockResolvedValue({
+      id: "abc",
+      kind: "GROUP",
+    } as never);
+    sharing.check.mockResolvedValue({
+      member: true,
+      owner: true,
+      permWrite: true,
+      permGrant: true,
+    });
+
+    const realtime = app.get(RealtimeService);
+    realtime.publish("room:abc", { type: "first", actorUserId: null });
+    realtime.publish("room:abc", { type: "second", actorUserId: null });
+    const firstId = app
+      .get(ReplayBuffer)
+      .since(0, ["room:abc"])!
+      .find((e) => e.event.type === "first")!.id;
+
+    const { body, end } = await openStream(
+      port,
+      `/stream?topics=room:abc&lastEventId=${firstId}`,
+      (b) => b.includes("second"),
+    );
+    end();
+
+    const types = frames(body).map((f) => f.event);
+    expect(types).toContain("second");
+    expect(types).not.toContain("first");
+  });
+
+  it("tells a client whose cursor predates this process to re-fetch", async () => {
+    prisma.room.findUnique.mockResolvedValue({
+      id: "abc",
+      kind: "GROUP",
+    } as never);
+    sharing.check.mockResolvedValue({
+      member: true,
+      owner: true,
+      permWrite: true,
+      permGrant: true,
+    });
+
+    const { body, end } = await openStream(
+      port,
+      "/stream?topics=room:abc&lastEventId=500",
+      (b) => b.includes("event: missed"),
+    );
+    end();
+
+    const missed = frames(body).find((f) => f.event === "missed")!;
+    expect(missed.data).toMatchObject({
+      complete: false,
+      topics: ["room:abc"],
+    });
+  });
+
   it("announces presence to the topic on join", async () => {
     prisma.room.findUnique.mockResolvedValue({
       id: "abc",

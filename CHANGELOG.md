@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- A client that has to open a new stream after a failed connection can resume with a `lastEventId` query parameter, since a new browser `EventSource` forgets its `Last-Event-ID`
+- A resume cursor from before the last restart is answered with `missed` (re-fetch) instead of silence, because the replay buffer starts empty after a deploy and event ids now keep growing across restarts
+
+### Fixed
+
+- Subscribing to many topics on a stream that closes meanwhile stops at once and leaves no listener or presence behind
+
 ## [1.6.0] - 2026-12-02
 
 ### Changed

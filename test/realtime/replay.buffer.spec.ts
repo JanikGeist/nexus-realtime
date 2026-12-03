@@ -10,6 +10,8 @@ function event(type = "message.created") {
 
 describe("ReplayBuffer", () => {
   let buffer: ReplayBuffer;
+  /** The id of the first event this buffer hands out. */
+  const firstId = () => (buffer as unknown as { firstId: number }).firstId;
 
   beforeEach(() => {
     buffer = new ReplayBuffer();
@@ -23,7 +25,7 @@ describe("ReplayBuffer", () => {
       const b = buffer.record("room:2", event());
       const c = buffer.record("room:1", event());
 
-      expect([a.id, b.id, c.id]).toEqual([1, 2, 3]);
+      expect([b.id - a.id, c.id - b.id]).toEqual([1, 1]);
     });
 
     it("drops the oldest past the depth cap", () => {
@@ -65,7 +67,18 @@ describe("ReplayBuffer", () => {
 
       // Replaying what is left would hand the client a transcript with a silent
       // hole in it, so the caller is told to re-fetch instead.
-      expect(buffer.since(1, ["room:1"])).toBeNull();
+      expect(buffer.since(firstId(), ["room:1"])).toBeNull();
+    });
+
+    it("reports a gap for a cursor from before this process started", () => {
+      // A deploy empties the buffer; the client's cursor comes from the old
+      // process. Answering "nothing missed" would hide every message published
+      // in between, so it must be told to re-fetch.
+      buffer.record("room:1", event("a"));
+      const previousProcess = firstId() - 5_000;
+
+      expect(buffer.since(previousProcess, ["room:1"])).toBeNull();
+      expect(buffer.since(0, ["room:1"])).not.toBeNull();
     });
 
     it("does not mistake the global id sequence for a gap", () => {
@@ -76,7 +89,7 @@ describe("ReplayBuffer", () => {
       buffer.record("room:2", event("c"));
 
       expect(buffer.since(0, ["room:1", "room:2"])).not.toBeNull();
-      expect(buffer.since(1, ["room:2"])).not.toBeNull();
+      expect(buffer.since(firstId(), ["room:2"])).not.toBeNull();
     });
 
     it("reports a gap only on the topic that actually lost events", () => {
@@ -84,8 +97,8 @@ describe("ReplayBuffer", () => {
       for (let i = 0; i < REPLAY_DEPTH + 5; i++)
         buffer.record("room:busy", event());
 
-      expect(buffer.since(1, ["room:busy"])).toBeNull();
-      expect(buffer.since(1, ["room:quiet"])).not.toBeNull();
+      expect(buffer.since(firstId(), ["room:busy"])).toBeNull();
+      expect(buffer.since(firstId(), ["room:quiet"])).not.toBeNull();
     });
 
     it("reports a gap after entries expire out of a topic", () => {
@@ -105,11 +118,12 @@ describe("ReplayBuffer", () => {
     });
 
     it("withholds entries past their TTL", () => {
-      const first = buffer.record("room:1", event("stale"), 1000);
+      const before = buffer.record("room:2", event("before"), 1000);
+      buffer.record("room:1", event("stale"), 1000);
       buffer.record("room:1", event("fresh"), 1000 + REPLAY_TTL_MS);
 
       const missed = buffer.since(
-        first.id - 1,
+        before.id,
         ["room:1"],
         1000 + REPLAY_TTL_MS + 1,
       );
