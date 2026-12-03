@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-03
+
 ### Added
 
 - A `notifications:<user>` topic carries a user's notification inbox events (only that user can subscribe), and nexus-notifications may publish into it
@@ -124,7 +126,8 @@ All notable changes to this project are documented here. The format is based on
 - Initial release
 - Platform live-update hub, with chat as its first tenant
 
-[Unreleased]: https://github.com/JanikGeist/nexus-realtime/compare/v1.6.0...HEAD
+[Unreleased]: https://github.com/JanikGeist/nexus-realtime/compare/v1.7.0...HEAD
+[1.7.0]: https://github.com/JanikGeist/nexus-realtime/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/JanikGeist/nexus-realtime/compare/v1.5.2...v1.6.0
 [1.5.2]: https://github.com/JanikGeist/nexus-realtime/compare/v1.5.1...v1.5.2
 [1.5.1]: https://github.com/JanikGeist/nexus-realtime/compare/v1.5.0...v1.5.1
