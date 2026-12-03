@@ -40,6 +40,7 @@ model Room {
 
   @@unique([sourceType, sourceId])
   @@index([kind])
+  @@index([createdBy])
   @@map("rooms")
 }
 
@@ -90,6 +91,7 @@ model Message {
   replies Message[] @relation("MessageReplies")
 
   @@index([roomId, seq])
+  @@index([senderId])
   @@map("messages")
 }
 
