@@ -170,6 +170,8 @@ export class RealtimeController {
 
     const subscribed: string[] = [];
     for (const topic of requested) {
+      // Gone while an earlier topic was being checked: nothing left to attach.
+      if (connection.isClosed()) return;
       if (await this.realtime.subscribe(connection, topic))
         subscribed.push(topic);
     }
@@ -193,8 +195,17 @@ export class RealtimeController {
     connection: Connection,
     topics: string[],
   ): void {
+    // A browser sends the header only when its own EventSource reconnects; a
+    // client that has to open a new one (after a failed connection, which closes
+    // the old for good) passes the cursor it kept as `lastEventId` instead.
     const header = req.headers["last-event-id"];
-    const raw = typeof header === "string" ? header : "";
+    const query = req.query["lastEventId"];
+    const raw =
+      typeof header === "string" && header !== ""
+        ? header
+        : typeof query === "string"
+          ? query
+          : "";
     const afterId = Number.parseInt(raw, 10);
     if (!Number.isFinite(afterId) || afterId <= 0) return;
 
@@ -234,6 +245,12 @@ export class RealtimeController {
     const subscribed: string[] = [];
     const denied: string[] = [];
     for (const topic of dto.topics) {
+      // The stream ended while an earlier topic was checked: stop asking
+      // nexus-sharing about topics that can no longer be attached.
+      if (connection.isClosed()) {
+        denied.push(topic);
+        continue;
+      }
       if (await this.realtime.subscribe(connection, topic))
         subscribed.push(topic);
       else denied.push(topic);

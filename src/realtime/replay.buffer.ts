@@ -22,7 +22,15 @@ export const REPLAY_TTL_MS = 300_000;
  */
 @Injectable()
 export class ReplayBuffer {
-  private nextId = 1;
+  /**
+   * Ids start at the boot time in microseconds, not at 1, so they keep growing
+   * across restarts: a cursor from the previous process is then recognisably
+   * older than anything this one holds (see `since`), instead of colliding with
+   * a fresh id and passing for "nothing missed". Still far below 2^53.
+   */
+  private nextId = Date.now() * 1000;
+  /** The first id this process hands out; a cursor below it is from before. */
+  private readonly firstId = this.nextId;
   private readonly byTopic = new Map<Topic, DeliveredEvent[]>();
   /**
    * Per topic, the highest id that has been dropped.
@@ -64,13 +72,17 @@ export class ReplayBuffer {
    * Returns null when the gap cannot be honestly filled — the requested id is
    * older than anything still buffered, so replaying what is left would hand
    * the client a transcript with a silent hole in it. The caller's move is to
-   * tell the client to re-fetch instead.
+   * tell the client to re-fetch instead. A cursor from before this process
+   * started (a deploy or crash in between) is such a gap: everything published
+   * meanwhile is gone with the old process.
    */
   since(
     afterId: number,
     topics: Topic[],
     now: number = Date.now(),
   ): DeliveredEvent[] | null {
+    if (afterId > 0 && afterId < this.firstId) return null;
+
     const out: DeliveredEvent[] = [];
 
     for (const topic of topics) {
