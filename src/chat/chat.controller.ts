@@ -63,18 +63,18 @@ export class ChatController {
         rooms.map((r) => r.id),
         userId,
       ),
-      this.rooms.rosters(rooms),
+      this.rooms.rosters(rooms, ChatController.FACEPILE),
     ]);
 
     return rooms.map((room) => {
-      const members = rosters.get(room.id) ?? [];
+      const roster = rosters.get(room.id);
       return {
         ...room,
         unread: unread[room.id] ?? 0,
-        memberCount: members.length,
+        memberCount: roster?.count ?? 0,
         // Only the handful the facepile can draw; memberCount carries the rest,
         // so a hundred-member room does not ship a hundred names per row.
-        members: members.slice(0, ChatController.FACEPILE),
+        members: roster?.members ?? [],
       };
     });
   }

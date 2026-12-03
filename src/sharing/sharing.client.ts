@@ -31,6 +31,15 @@ export interface GrantedResource {
   permGrant: boolean;
 }
 
+/** One resource's member count and first few members, from the batch roster. */
+export interface ResourceRoster {
+  resourceType: string;
+  resourceId: string;
+  /** Active shares; the owner, who holds none, is not counted. */
+  memberCount: number;
+  members: ShareMember[];
+}
+
 const NOT_A_MEMBER: MembershipCheck = {
   member: false,
   owner: false,
@@ -87,6 +96,28 @@ export class SharingClient {
   ): Promise<ShareMember[]> {
     const query = new URLSearchParams({ resourceType, resourceId });
     return this.get<ShareMember[]>(`/internal/shares?${query}`);
+  }
+
+  /**
+   * Member counts and the first few members of many resources, in one call.
+   * Throws like `members`; the caller decides how a list degrades.
+   */
+  async rosters(
+    resources: { resourceType: string; resourceId: string }[],
+    firstMembers: number,
+  ): Promise<ResourceRoster[]> {
+    if (resources.length === 0) return [];
+    const res = await fetch(`${SHARING_URL}/internal/shares/rosters`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(await this.tokens.authHeader("nexus-sharing")),
+      },
+      body: JSON.stringify({ resources, firstMembers }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (!res.ok) await this.fail(res);
+    return ((await res.json()) as { items: ResourceRoster[] }).items;
   }
 
   /**

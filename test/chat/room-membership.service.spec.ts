@@ -4,6 +4,7 @@ import { mockDeep, type DeepMockProxy } from "jest-mock-extended";
 import { RoomMembershipService } from "../../src/chat/room-membership.service";
 import { PrismaService } from "../../src/prisma/prisma.service";
 import type { SharingClient } from "../../src/sharing/sharing.client";
+import { TopicAuthorizer } from "../../src/realtime/topic-authorizer";
 
 function makeRoom(overrides: Partial<Room> = {}): Room {
   return {
@@ -31,14 +32,101 @@ describe("RoomMembershipService", () => {
   let service: RoomMembershipService;
   let prisma: DeepMockProxy<PrismaService>;
   let sharing: DeepMockProxy<SharingClient>;
+  let authorizer: TopicAuthorizer;
 
   beforeEach(() => {
     prisma = mockDeep<PrismaService>();
     sharing = mockDeep<SharingClient>();
+    authorizer = new TopicAuthorizer();
     service = new RoomMembershipService(
       prisma,
       sharing as unknown as SharingClient,
+      authorizer,
     );
+  });
+
+  describe("60 s positive cache", () => {
+    const MEMBER = {
+      member: true,
+      owner: false,
+      permWrite: true,
+      permGrant: false,
+    };
+
+    afterEach(() => jest.useRealTimers());
+
+    it("asks nexus-sharing once for repeated checks of a member", async () => {
+      sharing.check.mockResolvedValue(MEMBER);
+      const room = makeRoom();
+
+      await service.access(room, "user-1");
+      const second = await service.access(room, "user-1");
+
+      expect(second).toEqual({ member: true, write: true, admin: false });
+      expect(sharing.check).toHaveBeenCalledTimes(1);
+    });
+
+    it("never caches a refusal", async () => {
+      sharing.check.mockResolvedValue(NOT_A_MEMBER);
+      const room = makeRoom();
+
+      await service.access(room, "user-1");
+      await service.access(room, "user-1");
+
+      expect(sharing.check).toHaveBeenCalledTimes(2);
+    });
+
+    it("asks again once the minute is up", async () => {
+      jest.useFakeTimers({ now: 1_000 });
+      sharing.check.mockResolvedValue(MEMBER);
+      const room = makeRoom();
+
+      await service.access(room, "user-1");
+      jest.setSystemTime(1_000 + 60_000);
+      await service.access(room, "user-1");
+
+      expect(sharing.check).toHaveBeenCalledTimes(2);
+    });
+
+    it("forgets a user's answers when the hub learns of a revocation", async () => {
+      sharing.check.mockResolvedValueOnce(MEMBER);
+      sharing.check.mockResolvedValueOnce(NOT_A_MEMBER);
+      const room = makeRoom({
+        kind: "LINKED",
+        sourceType: "trip",
+        sourceId: "trip-1",
+      });
+
+      await service.access(room, "user-1");
+      // What the share-revoked consumer does, via RealtimeService.reauthorizeUser.
+      authorizer.invalidateUser("user-1");
+      const after = await service.access(room, "user-1");
+
+      expect(after.member).toBe(false);
+      expect(sharing.check).toHaveBeenCalledTimes(2);
+    });
+
+    it("forgets a room's answers on a local roster change", async () => {
+      sharing.check.mockResolvedValue(MEMBER);
+      const room = makeRoom();
+
+      await service.access(room, "user-1");
+      authorizer.invalidate("room:room-1", "user-1");
+      await service.access(room, "user-1");
+
+      expect(sharing.check).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps one user's answer when another user loses access", async () => {
+      sharing.check.mockResolvedValue(MEMBER);
+      const room = makeRoom();
+
+      await service.access(room, "user-1");
+      authorizer.invalidateUser("user-2");
+      await service.access(room, "user-1");
+
+      expect(sharing.check).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe("DM rooms resolve locally", () => {
