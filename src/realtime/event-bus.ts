@@ -33,7 +33,9 @@ export class InMemoryEventBus extends EventBus {
   constructor() {
     super();
     // One listener per open connection per topic; the default cap of 10 is a
-    // leak warning for a channel that is meant to have many.
+    // leak warning for a channel that is meant to have many (a busy room has a
+    // listener per viewer). A leak is caught by subscriberCount() instead:
+    // RealtimeService tests assert it returns to 0 after aborted subscribes.
     this.emitter.setMaxListeners(0);
   }
 

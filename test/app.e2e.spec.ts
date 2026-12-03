@@ -426,7 +426,9 @@ describe("GET /rooms/:id (e2e)", () => {
       write: true,
       admin: i === 0,
     }));
-    rooms.rosters.mockResolvedValue(new Map([[ROOM, roster]]));
+    rooms.rosters.mockResolvedValue(
+      new Map([[ROOM, { count: 7, members: roster.slice(0, 5) }]]),
+    );
 
     const res = await request(app.getHttpServer())
       .get(`/rooms/${ROOM}`)
@@ -435,6 +437,7 @@ describe("GET /rooms/:id (e2e)", () => {
 
     expect(rooms.get).toHaveBeenCalledWith(ROOM, USER);
     expect(messages.unreadCounts).toHaveBeenCalledWith([ROOM], USER);
+    expect(rooms.rosters).toHaveBeenCalledWith([expect.anything()], 5);
     expect(res.body).toMatchObject({ id: ROOM, unread: 3, memberCount: 7 });
     expect(res.body.members).toEqual(roster.slice(0, 5));
   });

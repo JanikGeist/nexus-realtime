@@ -161,6 +161,35 @@ describe("RealtimeService", () => {
       expect(presence.snapshot("room:1")).toEqual([]);
     });
 
+    it("leaves no listener or presence behind when a multi-topic subscribe races a disconnect", async () => {
+      const connection = makeConnection();
+      connections.add(connection);
+      const topics = ["room:1", "room:2", "room:3", "room:4"];
+      // Every check answers "yes", but only after a turn of the event loop.
+      authorizer.mayRead.mockImplementation(
+        () => new Promise<boolean>((r) => setImmediate(() => r(true))),
+      );
+
+      // The way the controller does it: one topic after the other.
+      const run = (async () => {
+        for (const topic of topics) await service.subscribe(connection, topic);
+      })();
+      await new Promise((r) => setTimeout(r, 0));
+      await new Promise((r) => setTimeout(r, 0));
+      expect(bus.subscriberCount("room:1")).toBe(1);
+
+      // The tab goes away while a later topic is still being checked.
+      service.disconnect(connection.id);
+      (connection.isClosed as jest.Mock).mockReturnValue(true);
+      await run;
+
+      for (const topic of topics) {
+        expect(bus.subscriberCount(topic)).toBe(0);
+        expect(presence.snapshot(topic)).toEqual([]);
+      }
+      expect(connection.subscriptions.size).toBe(0);
+    });
+
     it("subscribes a topic once when two calls race", async () => {
       const connection = makeConnection();
       connections.add(connection);

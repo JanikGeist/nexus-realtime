@@ -208,13 +208,16 @@ export class MessagesService {
   ): Promise<void> {
     await this.membership.requireAccess(roomId, userId);
 
+    // Only its position: the body is up to a TEXT column of nothing we need.
     const message = await this.prisma.message.findFirst({
       where: { id: messageId, roomId },
+      select: { seq: true },
     });
     if (!message) throw new NotFoundException("Message not found");
 
     const existing = await this.prisma.roomMember.findUnique({
       where: { roomId_userId: { roomId, userId } },
+      select: { lastReadMessageId: true },
     });
 
     // Cursors only move forward: an older tab catching up must not walk back a
@@ -274,20 +277,26 @@ export class MessagesService {
       ]),
     );
 
-    const counts: Record<string, number> = {};
-    await Promise.all(
-      roomIds.map(async (roomId) => {
-        counts[roomId] = await this.prisma.message.count({
-          where: {
-            roomId,
-            deletedAt: null,
-            // Your own messages are never unread to you.
-            senderId: { not: userId },
-            seq: { gt: seqByRoom.get(roomId) ?? 0n },
-          },
-        });
-      }),
+    // One grouped count for every room, each from its own cursor, rather than
+    // a count query per room.
+    const grouped = await this.prisma.message.groupBy({
+      by: ["roomId"],
+      where: {
+        deletedAt: null,
+        // Your own messages are never unread to you.
+        senderId: { not: userId },
+        OR: roomIds.map((roomId) => ({
+          roomId,
+          seq: { gt: seqByRoom.get(roomId) ?? 0n },
+        })),
+      },
+      _count: { _all: true },
+    });
+
+    const counts: Record<string, number> = Object.fromEntries(
+      roomIds.map((roomId) => [roomId, 0]),
     );
+    for (const row of grouped) counts[row.roomId] = row._count._all;
     return counts;
   }
 

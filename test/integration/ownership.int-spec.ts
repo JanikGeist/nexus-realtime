@@ -4,7 +4,16 @@ import type { AddressInfo } from "node:net";
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 import request = require("supertest");
 import { openApiOperations } from "@janikgeist/nexus-testing";
-import { ALICE, BOB, CAROL, startApp, type IntegrationApp } from "./harness";
+import { createEnvelope, EVENTS_EXCHANGE } from "@janikgeist/nexus-messaging";
+import { SHARE_REVOKED } from "../../src/realtime/share-revocations.consumer";
+import {
+  ALICE,
+  BOB,
+  CAROL,
+  eventually,
+  startApp,
+  type IntegrationApp,
+} from "./harness";
 
 /**
  * Who may do what in Alice's rooms, on a real database, rebuilt before every
@@ -531,10 +540,31 @@ describe("rooms, messages and streams (real MySQL)", () => {
     await send(user(BOB), "get", { path: `/rooms/${w.linked}/messages` }).then(
       (r) => expect(r.status).toBe(200),
     );
+    // nexus-sharing revokes the trip share and announces it; the announcement
+    // is what clears the 60 s access cache.
     await it_.sharing.revoke("trip", w.trip, BOB);
-    await send(user(BOB), "get", { path: `/rooms/${w.linked}/messages` }).then(
-      (r) => expect(r.status).toBe(404),
+    await it_.broker.publishAs(
+      "sharing",
+      EVENTS_EXCHANGE,
+      SHARE_REVOKED,
+      createEnvelope(
+        SHARE_REVOKED,
+        {
+          shareId: randomUUID(),
+          resourceType: "trip",
+          resourceId: w.trip,
+          ownerUserId: ALICE,
+          userId: BOB,
+        },
+        "nexus-sharing",
+      ),
     );
+    await eventually(async () => {
+      const r = await send(user(BOB), "get", {
+        path: `/rooms/${w.linked}/messages`,
+      });
+      expect(r.status).toBe(404);
+    });
   });
 
   it("still lets the members do what they are meant to", async () => {

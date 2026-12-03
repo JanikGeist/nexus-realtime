@@ -10,6 +10,20 @@ All notable changes to this project are documented here. The format is based on
 
 - A `notifications:<user>` topic carries a user's notification inbox events (only that user can subscribe), and nexus-notifications may publish into it
 
+### Changed
+
+- Chat endpoints on group and linked rooms keep nexus-sharing's "is a member" answer for 60 seconds instead of asking on every request; a refusal is never kept, and a revoked share or a roster change made in chat clears it at once
+- The room list counts unread messages for all rooms in one query and loads every room's member count and facepile in one call to nexus-sharing, instead of one query and one call per room
+- Marking a message read no longer loads the message body
+- Deleting a user and listing rooms use indexes on the room creator and message sender instead of scanning the tables
+- Container memory limit lowered from 256 to 192 MiB, with the V8 heap capped at 144 MiB (`NODE_OPTIONS`), and the connection pool set explicitly (`connection_limit=5`, `pool_timeout=10` in the `DATABASE_URL` of `.env.example`) so it no longer depends on the host's CPU count
+- A client that has to open a new stream after a failed connection can resume with a `lastEventId` query parameter, since a new browser `EventSource` forgets its `Last-Event-ID`
+- A resume cursor from before the last restart is answered with `missed` (re-fetch) instead of silence, because the replay buffer starts empty after a deploy and event ids now keep growing across restarts
+
+### Fixed
+
+- Subscribing to many topics on a stream that closes meanwhile stops at once and leaves no listener or presence behind
+
 ## [1.6.0] - 2026-12-02
 
 ### Changed
