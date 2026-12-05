@@ -3,7 +3,7 @@ import type {
   ConsumerDefinition,
   MessageConsumers,
   ReceivedMessage,
-} from "@janikgeist/nexus-messaging";
+} from "@nexusofconstructs/messaging";
 import type { Prisma } from "@prisma/client";
 import { ChatRevocationsConsumer } from "../../src/chat/chat-revocations.consumer";
 import type { ShareRevoked } from "../../src/realtime/share-revocations.consumer";

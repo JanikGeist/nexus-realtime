@@ -9,8 +9,11 @@ import { SharingClient } from "../src/sharing/sharing.client";
 import { RoomsService } from "../src/chat/rooms.service";
 import { MessagesService } from "../src/chat/messages.service";
 import { RealtimeService } from "../src/realtime/realtime.service";
-import { OIDC_CONFIG } from "@janikgeist/nexus-authz";
-import { createTestOidc, type TestOidc } from "@janikgeist/nexus-authz/testing";
+import { OIDC_CONFIG } from "@nexusofconstructs/authz";
+import {
+  createTestOidc,
+  type TestOidc,
+} from "@nexusofconstructs/authz/testing";
 
 const USER = "11111111-1111-1111-1111-111111111111";
 // Real v4 shapes: class-validator checks the version and variant nibbles, so

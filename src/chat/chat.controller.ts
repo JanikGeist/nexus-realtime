@@ -10,13 +10,13 @@ import {
   Query,
   UseGuards,
 } from "@nestjs/common";
-import { UuidParam } from "@janikgeist/nexus-http";
+import { UuidParam } from "@nexusofconstructs/http";
 import type { Room } from "@prisma/client";
 import {
   CurrentIdentity,
   ForwardedIdentityGuard,
   type Identity,
-} from "@janikgeist/nexus-authz";
+} from "@nexusofconstructs/authz";
 import { PageQueryDto } from "../common/page.dto";
 import { RoomsService } from "./rooms.service";
 import { MessagesService } from "./messages.service";

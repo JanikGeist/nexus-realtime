@@ -1,5 +1,8 @@
 import { Injectable, Logger, OnModuleInit } from "@nestjs/common";
-import { EVENTS_EXCHANGE, MessageConsumers } from "@janikgeist/nexus-messaging";
+import {
+  EVENTS_EXCHANGE,
+  MessageConsumers,
+} from "@nexusofconstructs/messaging";
 import type { Prisma } from "@prisma/client";
 import {
   SHARE_REVOKED,

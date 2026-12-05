@@ -6,7 +6,7 @@ import {
   COMMANDS_EXCHANGE,
   createEnvelope,
   EVENTS_EXCHANGE,
-} from "@janikgeist/nexus-messaging";
+} from "@nexusofconstructs/messaging";
 import {
   DELETED_USER_ID,
   USER_DELETED,
