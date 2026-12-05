@@ -10,7 +10,7 @@ import {
 import {
   ServiceTokenGuard,
   type DelegatedRequest,
-} from "@janikgeist/nexus-authz";
+} from "@nexusofconstructs/authz";
 import { RealtimeService } from "../realtime/realtime.service";
 import { PublishDto } from "./dto/publish.dto";
 import { assertMayPublish } from "./publish-policy";

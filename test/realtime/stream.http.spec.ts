@@ -11,8 +11,11 @@ import { SharingClient } from "../../src/sharing/sharing.client";
 import { RealtimeService } from "../../src/realtime/realtime.service";
 import { ReplayBuffer } from "../../src/realtime/replay.buffer";
 import { ConnectionRegistry } from "../../src/realtime/connection.registry";
-import { OIDC_CONFIG } from "@janikgeist/nexus-authz";
-import { createTestOidc, type TestOidc } from "@janikgeist/nexus-authz/testing";
+import { OIDC_CONFIG } from "@nexusofconstructs/authz";
+import {
+  createTestOidc,
+  type TestOidc,
+} from "@nexusofconstructs/authz/testing";
 
 const USER = "11111111-1111-1111-1111-111111111111";
 let IDENTITY: Record<string, string>;

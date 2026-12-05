@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import { OutboxService } from "@janikgeist/nexus-messaging";
+import { OutboxService } from "@nexusofconstructs/messaging";
 
 /** nexus-notifications consumes this command from `nexus.commands`. */
 export const SEND_NOTIFICATION_COMMAND = "notifications.send";

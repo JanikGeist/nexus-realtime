@@ -7,7 +7,7 @@ import {
   Post,
   UseGuards,
 } from "@nestjs/common";
-import { ServiceTokenGuard } from "@janikgeist/nexus-authz";
+import { ServiceTokenGuard } from "@nexusofconstructs/authz";
 import { RoomsService } from "../chat/rooms.service";
 import { OpenRoomDto } from "./dto/open-room.dto";
 import { CloseRoomDto } from "./dto/close-room.dto";

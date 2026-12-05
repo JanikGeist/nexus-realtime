@@ -3,8 +3,8 @@ import { request as httpRequest, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 import request = require("supertest");
-import { openApiOperations } from "@janikgeist/nexus-testing";
-import { createEnvelope, EVENTS_EXCHANGE } from "@janikgeist/nexus-messaging";
+import { openApiOperations } from "@nexusofconstructs/testing";
+import { createEnvelope, EVENTS_EXCHANGE } from "@nexusofconstructs/messaging";
 import { SHARE_REVOKED } from "../../src/realtime/share-revocations.consumer";
 import {
   ALICE,

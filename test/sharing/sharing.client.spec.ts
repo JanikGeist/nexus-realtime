@@ -1,6 +1,6 @@
 import { HttpException } from "@nestjs/common";
-import type { ServiceTokenClient } from "@janikgeist/nexus-authz";
-import { fakeServiceTokens } from "@janikgeist/nexus-authz/testing";
+import type { ServiceTokenClient } from "@nexusofconstructs/authz";
+import { fakeServiceTokens } from "@nexusofconstructs/authz/testing";
 import { SharingClient } from "../../src/sharing/sharing.client";
 
 describe("SharingClient errors", () => {

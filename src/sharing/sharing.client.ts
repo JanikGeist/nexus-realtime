@@ -1,5 +1,5 @@
 import { HttpException, Injectable, Logger } from "@nestjs/common";
-import { ServiceTokenClient } from "@janikgeist/nexus-authz";
+import { ServiceTokenClient } from "@nexusofconstructs/authz";
 
 const SHARING_URL = process.env["SHARING_URL"] ?? "http://nexus-sharing:3000";
 const REQUEST_TIMEOUT_MS = Number.parseInt(

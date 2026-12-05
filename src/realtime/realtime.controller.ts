@@ -11,12 +11,12 @@ import {
   Res,
   UseGuards,
 } from "@nestjs/common";
-import { ProblemException, problemType } from "@janikgeist/nexus-http";
+import { ProblemException, problemType } from "@nexusofconstructs/http";
 import {
   CurrentIdentity,
   ForwardedIdentityGuard,
   type Identity,
-} from "@janikgeist/nexus-authz";
+} from "@nexusofconstructs/authz";
 import { randomUUID } from "node:crypto";
 import type { Request, Response } from "express";
 import { ConnectionRegistry, type Connection } from "./connection.registry";
