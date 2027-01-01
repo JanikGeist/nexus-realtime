@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.7.1] - 2027-01-01
+
 ### Changed
 
 - The shared libraries come from npmjs.com as `@nexusofconstructs/*` 1.0.1 (authz, http, messaging, config, testing) instead of `@janikgeist/nexus-*` on GitHub Packages: `npm ci` and the Docker build need no token, so `.npmrc`, the `npm_token` build secret and the Dependabot registry token are gone (TKT-138)
@@ -131,7 +133,8 @@ All notable changes to this project are documented here. The format is based on
 - Initial release
 - Platform live-update hub, with chat as its first tenant
 
-[Unreleased]: https://github.com/JanikGeist/nexus-realtime/compare/v1.7.0...HEAD
+[Unreleased]: https://github.com/JanikGeist/nexus-realtime/compare/v1.7.1...HEAD
+[1.7.1]: https://github.com/JanikGeist/nexus-realtime/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/JanikGeist/nexus-realtime/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/JanikGeist/nexus-realtime/compare/v1.5.2...v1.6.0
 [1.5.2]: https://github.com/JanikGeist/nexus-realtime/compare/v1.5.1...v1.5.2
