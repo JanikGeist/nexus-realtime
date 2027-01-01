@@ -114,9 +114,11 @@ export class RealtimeController {
       // A frame with no id would reset the client's Last-Event-ID cursor to
       // empty, so unsequenced frames (presence, revoked) deliberately omit the
       // id line rather than send a zero.
+      // "<" goes out as its JSON escape: clients parse the same value, and the
+      // frame can't be read as markup whatever a topic or message contains.
       write: (id, event, data) =>
         send(
-          `${id > 0 ? `id: ${id}\n` : ""}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`,
+          `${id > 0 ? `id: ${id}\n` : ""}event: ${event}\ndata: ${JSON.stringify(data).replace(/</g, "\\u003c")}\n\n`,
         ),
       close: () => teardown(),
       isClosed: () => closed,
