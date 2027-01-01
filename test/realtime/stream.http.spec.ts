@@ -162,6 +162,30 @@ describe("SSE stream (http)", () => {
     expect(subscribed.data["topics"]).toEqual(["room:abc"]);
   });
 
+  it("escapes markup in a frame without changing its value", async () => {
+    prisma.room.findUnique.mockResolvedValue({
+      id: "<script>",
+      kind: "GROUP",
+    } as never);
+    sharing.check.mockResolvedValue({
+      member: true,
+      owner: true,
+      permWrite: true,
+      permGrant: true,
+    });
+
+    const { body, end } = await openStream(
+      port,
+      "/stream?topics=room:%3Cscript%3E",
+      (b) => b.includes("event: subscribed"),
+    );
+    end();
+
+    expect(body).not.toContain("<");
+    const subscribed = frames(body).find((f) => f.event === "subscribed")!;
+    expect(subscribed.data["topics"]).toEqual(["room:<script>"]);
+  });
+
   it("does not subscribe a topic the user is not a member of", async () => {
     prisma.room.findUnique.mockResolvedValue({
       id: "secret",
