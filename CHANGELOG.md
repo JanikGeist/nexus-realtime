@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.7.3] - 2027-01-02
+
 ### Fixed
 
 - A message that fails, for example because the database is briefly down, is tried again after a minute instead of at once. Before, an outage of a few seconds could use up all attempts, and the work was left undone (nexus-messaging 1.1.0)
@@ -152,7 +154,8 @@ All notable changes to this project are documented here. The format is based on
 - Initial release
 - Platform live-update hub, with chat as its first tenant
 
-[Unreleased]: https://github.com/JanikGeist/nexus-realtime/compare/v1.7.2...HEAD
+[Unreleased]: https://github.com/JanikGeist/nexus-realtime/compare/v1.7.3...HEAD
+[1.7.3]: https://github.com/JanikGeist/nexus-realtime/compare/v1.7.2...v1.7.3
 [1.7.2]: https://github.com/JanikGeist/nexus-realtime/compare/v1.7.1...v1.7.2
 [1.7.1]: https://github.com/JanikGeist/nexus-realtime/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/JanikGeist/nexus-realtime/compare/v1.6.0...v1.7.0

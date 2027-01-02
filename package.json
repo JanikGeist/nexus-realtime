@@ -1,6 +1,6 @@
 {
   "name": "nexus-realtime",
-  "version": "1.7.2",
+  "version": "1.7.3",
   "license": "Apache-2.0",
   "description": "Nexus Realtime service — platform live-update hub (topics, presence, SSE) with chat as its first tenant",
   "scripts": {
