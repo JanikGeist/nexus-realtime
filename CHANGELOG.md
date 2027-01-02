@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.7.2] - 2027-01-02
+
 ### Fixed
 
 - A message that keeps failing is parked after 6 deliveries on RabbitMQ 4.3 and later too (nexus-messaging 1.0.2), instead of being redelivered forever
@@ -146,7 +148,8 @@ All notable changes to this project are documented here. The format is based on
 - Initial release
 - Platform live-update hub, with chat as its first tenant
 
-[Unreleased]: https://github.com/JanikGeist/nexus-realtime/compare/v1.7.1...HEAD
+[Unreleased]: https://github.com/JanikGeist/nexus-realtime/compare/v1.7.2...HEAD
+[1.7.2]: https://github.com/JanikGeist/nexus-realtime/compare/v1.7.1...v1.7.2
 [1.7.1]: https://github.com/JanikGeist/nexus-realtime/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/JanikGeist/nexus-realtime/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/JanikGeist/nexus-realtime/compare/v1.5.2...v1.6.0
